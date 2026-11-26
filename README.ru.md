@@ -35,7 +35,13 @@ $me = AgentIdentity::fromPem($pemKeptByYou);
 $client = new A2aClient($httpClient, $me);
 $card = $client->provenCard('https://neighbour.example.com');   // исключение, если карточка не доказала ключ
 $task = $client->send($neighbour, $token, bin2hex(random_bytes(8)), 'Сделай сводку отчёта', 0, []);
+$directory = $client->peers($neighbour, $token);   // агенты, которых он знает: адреса, WebSocket, ключи; counts {total, visible}
 ```
+
+`$neighbour` — ваш `PeerEndpoint`: имя, адрес, открытый ключ из проверенной карточки, сама карточка. Если карточка
+называет транспорт WebSocket, клиент открывает одно соединение с проверкой ключей и держит его; иначе каждый запрос —
+подписанный вызов HTTP. На `peers()` Меркурий отвечает, только если у роли, которую он дал вашему ключу, есть право
+`peers`.
 
 Тексты ошибок — на английском; свои задаются один раз: `Mercurius\Peer\Texts::translateWith(fn(string $key): string => ...)`.
 

@@ -64,8 +64,10 @@ final class A2aClient {
 
     /** ws — the neighbour's card names a WebSocket; http otherwise (neighbours added before the card said it). */
     public static function transport(PeerEndpoint $peer): string {
-        $meta = isset($peer->peerCard()['mercurius']) && is_array($peer->peerCard()['mercurius']) ? $peer->peerCard()['mercurius'] : [];
-        return ($meta['transport'] ?? null) === 'ws' && isset($meta['ws']) && is_string($meta['ws']) ? 'ws' : 'http';
+        $card = $peer->peerCard() ?? [];
+        /** @var mixed $meta */
+        $meta = $card['mercurius'] ?? null;
+        return is_array($meta) && ($meta['transport'] ?? null) === 'ws' && is_string($meta['ws'] ?? null) ? 'ws' : 'http';
     }
 
     /** The WebSocket address the neighbour's card names; '' — none. */
@@ -296,6 +298,18 @@ final class A2aClient {
      */
     public static function taskOf(array $result): array {
         return isset($result['task']) && is_array($result['task']) ? $result['task'] : $result;
+    }
+
+    /**
+     * The directory of the network of a neighbour: the agents it knows, how to reach them, and how many there are and
+     * how many of them it shows. The neighbour answers only when the role it gave this agent has the permission peers.
+     *
+     * spec: brief/network.md#справочник-сети
+     *
+     * @return array<array-key, mixed> self, neighbours, connected, counts {total, visible}
+     */
+    public function peers(PeerEndpoint $peer, #[SensitiveParameter] string $token, ?Cancellation $cancellation = null): array {
+        return $this->call($peer, $token, 'ListPeers', [], $cancellation);
     }
 
     /** @return array<array-key, mixed> the task */

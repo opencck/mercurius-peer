@@ -35,7 +35,13 @@ $me = AgentIdentity::fromPem($pemKeptByYou);
 $client = new A2aClient($httpClient, $me);
 $card = $client->provenCard('https://neighbour.example.com');   // throws when the card does not prove its key
 $task = $client->send($neighbour, $token, bin2hex(random_bytes(8)), 'Summarise the report', 0, []);
+$directory = $client->peers($neighbour, $token);   // the agents it knows: addresses, WebSocket, keys; counts {total, visible}
 ```
+
+`$neighbour` is your `PeerEndpoint`: its name, address, the public key from the proven card, the card itself. When the
+card names the WebSocket transport, the client opens one connection with the key handshake and keeps it; otherwise each
+request is a signed HTTP call. `peers()` is answered by a Mercurius only when the role it gave your key has the
+permission `peers`.
 
 Texts of errors are English; give your own once: `Mercurius\Peer\Texts::translateWith(fn(string $key): string => ...)`.
 

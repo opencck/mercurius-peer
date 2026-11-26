@@ -102,6 +102,67 @@ final class PeerTest extends AsyncTestCase {
         $this->expectException(RuntimeException::class);
         (new A2aClient(new HttpClient($copied, []), AgentIdentity::generate()))->provenCard($base);
     }
+
+    /** spec: brief/network.md#справочник-сети — the directory of the network, asked of a neighbour as a method */
+    public function testTheDirectoryOfANeighbourIsAskedAsAMethod(): void {
+        $neighbour = AgentIdentity::generate();
+        $asked = [];
+        $http = new RpcHttpFake($neighbour, static function (string $method) use (&$asked): array {
+            $asked[] = $method;
+            return ['counts' => ['total' => 2, 'visible' => 1], 'neighbours' => [['name' => 'north', 'ws' => 'wss://north.example/a2a/ws']]];
+        });
+        $peer = new class ($neighbour->publicKey) implements PeerEndpoint {
+            public function __construct(private readonly string $key) {}
+
+            public function peerName(): string {
+                return 'neighbour';
+            }
+
+            public function peerUrl(): string {
+                return 'https://neighbour.example.com';
+            }
+
+            public function peerPublicKey(): string {
+                return $this->key;
+            }
+
+            public function peerCard(): ?array {
+                return null;
+            }
+
+            public function peerIdentity(): string {
+                return '';
+            }
+        };
+
+        $directory = (new A2aClient(new HttpClient($http, []), AgentIdentity::generate()))->peers($peer, 'entrance');
+
+        self::assertSame(['ListPeers'], $asked);
+        self::assertSame(['total' => 2, 'visible' => 1], $directory['counts'] ?? null);
+    }
+}
+
+/** Answers a JSON-RPC request with a result signed by the neighbour's key, as a Mercurius does. */
+final class RpcHttpFake implements DelegateHttpClient {
+    /** @param \Closure(string): array<string, mixed> $result */
+    public function __construct(private readonly AgentIdentity $key, private readonly \Closure $result) {}
+
+    public function request(Request $request, Cancellation $cancellation): Response {
+        $sent = json_decode($request->getBody()->getContent()->read() ?? '{}', true, 32, JSON_THROW_ON_ERROR);
+        self::assertArray($sent);
+        /** @var mixed $method */
+        $method = $sent['method'] ?? null;
+        $body = json_encode(['jsonrpc' => '2.0', 'id' => $sent['id'] ?? null, 'result' => ($this->result)(is_string($method) ? $method : '')], JSON_THROW_ON_ERROR);
+        $nonce = $request->getHeader('x-a2a-nonce') ?? '';
+        return new Response('1.1', 200, null, ['content-type' => 'application/json', 'x-a2a-signature' => $this->key->sign(AgentIdentity::responseData($nonce, $body))], $body, $request);
+    }
+
+    /** @psalm-assert array<array-key, mixed> $value */
+    private static function assertArray(mixed $value): void {
+        if (!is_array($value)) {
+            throw new RuntimeException('not a JSON object');
+        }
+    }
 }
 
 /** Serves an agent card made for the nonce of the request. */

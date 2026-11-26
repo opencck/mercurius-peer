@@ -33,7 +33,12 @@ $me = AgentIdentity::fromPem($pemKeptByYou);
 $client = new A2aClient($httpClient, $me);
 $card = $client->provenCard('https://neighbour.example.com');   // throws when the card does not prove its key
 $task = $client->send($neighbour, $token, bin2hex(random_bytes(8)), 'Summarise the report', 0, []);
+$directory = $client->peers($neighbour, $token);   // 它知道的智能体：地址、WebSocket、密钥；counts {total, visible}
 ```
+
+`$neighbour` 是你的 `PeerEndpoint`：名称、地址、来自已验证名片的公钥以及名片本身。若名片指明 WebSocket 传输，客户端会
+打开一个带密钥握手的连接并保持它；否则每个请求都是一次签名的 HTTP 调用。只有当 Mercurius 给你的密钥分配的角色拥有
+`peers` 权限时，它才会响应 `peers()`。
 
 错误文本为英文；可一次性提供你自己的：`Mercurius\Peer\Texts::translateWith(fn(string $key): string => ...)`。
 
