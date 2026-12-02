@@ -20,9 +20,46 @@ final class A2a {
     /** a file sent ahead by POST /a2a/files is named in the message by this scheme and its id */
     public const SCHEME = 'a2a-file:';
 
-    /** @return array{jsonrpc: string, id: mixed, error: array{code: int, message: string}} */
-    public static function error(mixed $id, int $code, string $message): array {
-        return ['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $message]];
+    // spec: brief/network.md#методы-моделей-в-протоколе — the models an agent gives to its neighbours
+    public const LIST_MODELS = 'ListModels';
+    public const CALL_MODEL = 'CallModel';
+    public const GET_MODEL_CALL = 'GetModelCall';
+    public const CANCEL_MODEL_CALL = 'CancelModelCall';
+    public const MODEL_USAGE = 'ModelUsage';
+    /** notifications: a piece of a running call, a change of a call, the list of models changed */
+    public const MODEL_DELTA = 'ModelDelta';
+    public const MODEL_CALL_UPDATE = 'ModelCallUpdate';
+    public const MODELS_CHANGED = 'ModelsChanged';
+    /** the files of a call over a link, in parts */
+    public const PUT_FILE_PART = 'PutFilePart';
+    public const GET_FILE_PART = 'GetFilePart';
+
+    public const ERR_MODEL = -32060;
+    public const ERR_NO_GRANT = -32061;
+    public const ERR_LIMIT = -32062;
+    public const ERR_LOOP = -32063;
+    public const ERR_BUSY = -32064;
+    public const ERR_ALREADY_LINKED = -32065;
+
+    /** a request to a model without its files */
+    public const MODEL_BODY_MAX = 28_000_000;
+    /** fingerprints in the path of a call through a chain of neighbours */
+    public const PATH_MAX = 64;
+    /** models taken from one neighbour */
+    public const MODELS_MAX = 2000;
+    /** one part of a file over a link: in base64 it fits a 256 KB frame */
+    public const FILE_PART = 180_000;
+
+    /**
+     * @param array<string, mixed>|null $data what a machine reads from the error: its kind, reason and times
+     * @return array{jsonrpc: string, id: mixed, error: array{code: int, message: string, data?: array<string, mixed>}}
+     */
+    public static function error(mixed $id, int $code, string $message, ?array $data = null): array {
+        $error = ['code' => $code, 'message' => $message];
+        if ($data !== null) {
+            $error['data'] = $data;
+        }
+        return ['jsonrpc' => '2.0', 'id' => $id, 'error' => $error];
     }
 
     /**
