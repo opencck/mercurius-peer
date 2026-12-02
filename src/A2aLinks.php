@@ -22,9 +22,37 @@ final class A2aLinks {
     /** @var (\Closure(string, string, array<array-key, mixed>): void)|null notices of the other sides: name, method, params */
     private ?\Closure $notice = null;
 
+    /** @var (\Closure(string, string, bool): void)|null who hears that an agent became reachable or stopped being */
+    private ?\Closure $change = null;
+
     /** @param \Closure(string, string, array<array-key, mixed>): void $notice */
     public function onNotice(\Closure $notice): void {
         $this->notice = $notice;
+    }
+
+    /**
+     * Who hears of an agent reachable over a connection: its fingerprint, its name and whether it is reachable now. Up
+     * is told for every connection added; down — when the last connection with the key closed.
+     *
+     * spec: brief/network.md#принимающая-сторона
+     * @param \Closure(string, string, bool): void $change
+     */
+    public function onChange(\Closure $change): void {
+        $this->change = $change;
+    }
+
+    private function tell(string $fingerprint, string $name, bool $up): void {
+        $change = $this->change;
+        if ($change === null) {
+            return;
+        }
+        \Revolt\EventLoop::queue(static function () use ($change, $fingerprint, $name, $up): void {
+            try {
+                $change($fingerprint, $name, $up);
+            } catch (\Throwable) {
+                // a listener that failed does not break the connections
+            }
+        });
     }
 
     /**
@@ -42,6 +70,15 @@ final class A2aLinks {
         });
         $this->links[$id] = ['direction' => $direction, 'name' => $name, 'fingerprint' => $fingerprint, 'socket' => $socket, 'opened' => microtime(true), 'mine' => $mine];
         $this->settle($id);
+        if (isset($this->links[$id])) {
+            $this->tell($fingerprint, $name, true);
+            $socket->gone()->subscribe(function () use ($id, $fingerprint, $name): void {
+                unset($this->links[$id]);
+                if ($this->to($fingerprint) === null) {
+                    $this->tell($fingerprint, $name, false);
+                }
+            });
+        }
         return $id;
     }
 
