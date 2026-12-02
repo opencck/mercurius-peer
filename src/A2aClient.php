@@ -781,8 +781,20 @@ final class A2aClient {
         } catch (Throwable $e) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').');
         }
-        $socket = A2aSocket::open($channel, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
-        $this->links?->add(A2aLinks::OUT, $peer->peerName(), $peerFingerprint, $socket);
+        try {
+            $socket = A2aSocket::open($channel, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
+        } catch (A2aAlreadyLinked $e) {
+            // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour's own connection came first: use it
+            for ($i = 0; $i < 20; $i++) {
+                $live = $this->links?->to($peerFingerprint);
+                if ($live !== null) {
+                    return $live;
+                }
+                \Amp\delay(0.05);
+            }
+            throw $e;
+        }
+        $this->links?->add(A2aLinks::OUT, $peer->peerName(), $peerFingerprint, $socket, $identity->fingerprint());
         return $this->sockets[$slot] = $socket;
     }
 

@@ -93,9 +93,7 @@ final class A2aSocket {
             $channel->send(json_encode(['type' => 'hello', 'version' => self::VERSION, 'key' => $me->publicKey, 'nonce' => $nonce] + $about, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $challenge = self::frame($channel->receive($deadline));
             if (($challenge['type'] ?? null) === 'denied') {
-                throw ($challenge['code'] ?? null) === A2a::ERR_ALREADY_LINKED
-                    ? new A2aAlreadyLinked(t('peer.models.already_linked') . self::reason($challenge))
-                    : new RuntimeException(t('peer.a2a_client.sosed_ne_pustil') . self::reason($challenge));
+                throw self::refusal($challenge);
             }
             $serverNonce = isset($challenge['nonce']) && is_string($challenge['nonce']) ? $challenge['nonce'] : '';
             $signature = isset($challenge['signature']) && is_string($challenge['signature']) ? $challenge['signature'] : '';
@@ -107,7 +105,9 @@ final class A2aSocket {
             $channel->send(json_encode(['type' => 'auth', 'signature' => $me->sign(AgentIdentity::wsClientData($serverNonce, $nonce, $peerFingerprint, $audience))], JSON_THROW_ON_ERROR));
             $ready = self::frame($channel->receive($deadline));
             if (($ready['type'] ?? null) !== 'ready') {
-                throw new RuntimeException(t('peer.a2a_client.sosed_ne_pustil') . self::reason($ready));
+                // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour says a connection exists
+                //       only after both keys are proven
+                throw self::refusal($ready);
             }
         } catch (CancelledException) {
             $channel->close();
@@ -247,6 +247,31 @@ final class A2aSocket {
     }
 
     /**
+     * Whether the other side still answers: any answer to a request, an error too, within $timeout seconds.
+     *
+     * spec: brief/network.md#одно-соединение-и-агент-без-адреса — the side that refused a second connection checks
+     *       the old one
+     */
+    public function probe(float $timeout = 5.0): bool {
+        if (!$this->alive()) {
+            return false;
+        }
+        $id = $this->nextId++;
+        /** @var DeferredFuture<array<array-key, mixed>> $deferred */
+        $deferred = new DeferredFuture();
+        $this->pending[$id] = $deferred;
+        try {
+            $this->channel->send(json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => 'Ping', 'params' => new \stdClass()], JSON_THROW_ON_ERROR));
+            $deferred->getFuture()->await(new TimeoutCancellation($timeout));
+            return true;
+        } catch (Throwable) {
+            return false;
+        } finally {
+            unset($this->pending[$id]);
+        }
+    }
+
+    /**
      * Fires when the connection closes: what the other side asked for here stops with it.
      *
      * spec: brief/network.md#отдающая-сторона — a closed connection stops the call at the provider
@@ -333,6 +358,13 @@ final class A2aSocket {
         foreach ($streams as $stream) {
             $stream->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
         }
+    }
+
+    /** @param array<array-key, mixed> $frame a denial of the neighbour */
+    private static function refusal(array $frame): RuntimeException {
+        return ($frame['code'] ?? null) === A2a::ERR_ALREADY_LINKED
+            ? new A2aAlreadyLinked(t('peer.models.already_linked') . self::reason($frame))
+            : new RuntimeException(t('peer.a2a_client.sosed_ne_pustil') . self::reason($frame));
     }
 
     /** @param array<array-key, mixed> $frame */

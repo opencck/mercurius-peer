@@ -17,7 +17,7 @@ final class A2aLinks {
     public const IN = 'in';
 
     private int $next = 1;
-    /** @var array<int, array{direction: string, name: string, fingerprint: string, socket: A2aSocket, opened: float}> */
+    /** @var array<int, array{direction: string, name: string, fingerprint: string, socket: A2aSocket, opened: float, mine: string}> */
     private array $links = [];
     /** @var (\Closure(string, string, array<array-key, mixed>): void)|null notices of the other sides: name, method, params */
     private ?\Closure $notice = null;
@@ -27,8 +27,12 @@ final class A2aLinks {
         $this->notice = $notice;
     }
 
-    /** @param self::OUT|self::IN $direction */
-    public function add(string $direction, string $name, string $fingerprint, A2aSocket $socket): int {
+    /**
+     * @param self::OUT|self::IN $direction
+     * @param string $mine the fingerprint of this agent's key on this connection; '' — two connections with the agent
+     *        are not resolved
+     */
+    public function add(string $direction, string $name, string $fingerprint, A2aSocket $socket, string $mine = ''): int {
         $this->prune();
         $id = $this->next++;
         $socket->onNotice(function (string $method, array $params) use ($name): void {
@@ -36,8 +40,32 @@ final class A2aLinks {
                 ($this->notice)($name, $method, $params);
             }
         });
-        $this->links[$id] = ['direction' => $direction, 'name' => $name, 'fingerprint' => $fingerprint, 'socket' => $socket, 'opened' => microtime(true)];
+        $this->links[$id] = ['direction' => $direction, 'name' => $name, 'fingerprint' => $fingerprint, 'socket' => $socket, 'opened' => microtime(true), 'mine' => $mine];
+        $this->settle($id);
         return $id;
+    }
+
+    /**
+     * Two handshakes with the same agent passed at once, each way: the connection opened by the side with the smaller
+     * key stays. Both sides count the same, so both keep the same connection.
+     *
+     * spec: brief/network.md#одно-соединение-и-агент-без-адреса
+     */
+    private function settle(int $id): void {
+        $new = $this->links[$id];
+        if ($new['mine'] === '') {
+            return;
+        }
+        foreach ($this->links as $other => $link) {
+            if ($other === $id || $link['fingerprint'] !== $new['fingerprint'] || $link['direction'] === $new['direction'] || $link['mine'] !== $new['mine']) {
+                continue;
+            }
+            $out = $new['direction'] === self::OUT ? $id : $other;
+            $in = $out === $id ? $other : $id;
+            // the outgoing one was opened by me, the incoming one by the other side
+            $this->close(strcmp($new['mine'], $new['fingerprint']) < 0 ? $in : $out);
+            return;
+        }
     }
 
     /** A live connection with the agent of this key, an outgoing one first; null — none. */
