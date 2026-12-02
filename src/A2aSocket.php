@@ -10,6 +10,8 @@ use Amp\CompositeCancellation;
 use Amp\DeferredFuture;
 use Amp\NullCancellation;
 use Amp\TimeoutCancellation;
+use Mercurius\Peer\Models\ModelCallError;
+use Mercurius\Peer\Models\ModelCallStream;
 use RuntimeException;
 use Throwable;
 
@@ -46,6 +48,8 @@ final class A2aSocket {
     public int $requests = 0;
     /** @var (\Closure(string, array<array-key, mixed>): void)|null told of a notice of the other side: a method, no id */
     private ?\Closure $notice = null;
+    /** @var array<string, ModelCallStream> running calls to the other side's models, by the key of a call */
+    private array $streams = [];
 
     /** @param (\Closure(array<array-key, mixed>): array<string, mixed>)|null $serve answers a request of the other side */
     private function __construct(private readonly A2aChannel $channel, private readonly ?\Closure $serve = null) {
@@ -83,7 +87,9 @@ final class A2aSocket {
             $channel->send(json_encode(['type' => 'hello', 'version' => self::VERSION, 'key' => $me->publicKey, 'nonce' => $nonce] + $about, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $challenge = self::frame($channel->receive($deadline));
             if (($challenge['type'] ?? null) === 'denied') {
-                throw new RuntimeException(t('peer.a2a_client.sosed_ne_pustil') . self::reason($challenge));
+                throw ($challenge['code'] ?? null) === A2a::ERR_ALREADY_LINKED
+                    ? new A2aAlreadyLinked(t('peer.models.already_linked') . self::reason($challenge))
+                    : new RuntimeException(t('peer.a2a_client.sosed_ne_pustil') . self::reason($challenge));
             }
             $serverNonce = isset($challenge['nonce']) && is_string($challenge['nonce']) ? $challenge['nonce'] : '';
             $signature = isset($challenge['signature']) && is_string($challenge['signature']) ? $challenge['signature'] : '';
@@ -112,7 +118,7 @@ final class A2aSocket {
      * @return array<array-key, mixed> the result
      * @throws RuntimeException
      */
-    public function request(string $method, array $params, ?Cancellation $cancellation = null, float $timeout = 30.0): array {
+    public function request(string $method, array $params, ?Cancellation $cancellation = null, float $timeout = 30.0, bool $modelErrors = false): array {
         if ($this->closed) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . 'closed).');
         }
@@ -135,10 +141,76 @@ final class A2aSocket {
             unset($this->pending[$id]);
         }
         if (isset($answer['error']) && is_array($answer['error'])) {
+            if ($modelErrors) {
+                throw ModelCallError::fromRpc($answer['error']);
+            }
             $message = isset($answer['error']['message']) && is_string($answer['error']['message']) ? $answer['error']['message'] : 'error';
             throw new RuntimeException(t('peer.a2a_client.sosed_otkazal') . mb_substr($message, 0, 200));
         }
         return isset($answer['result']) && is_array($answer['result']) ? $answer['result'] : throw new RuntimeException(t('peer.a2a_client.sosed_otvetil_bez_rezultata'));
+    }
+
+    /**
+     * A call to a model of the other side. Its deadline is silence: each ModelDelta with this key — a piece or a sign of
+     * life — prolongs the wait, `silence` seconds without one break the call, `deadline` seconds end it. A request over
+     * A2a::MODEL_BODY_MAX is refused here: a frame that big would close the connection for everyone on it.
+     *
+     * spec: brief/network.md#запрос-к-текстовой-модели
+     * @param array<string, mixed> $params
+     * @throws ModelCallError the request is too large or the connection is gone
+     */
+    public function callStream(string $method, array $params, string $callKey, ?Cancellation $cancellation = null, float $silence = 120.0, float $deadline = 900.0): ModelCallStream {
+        $id = $this->nextId++;
+        $frame = json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (strlen($frame) > A2a::MODEL_BODY_MAX) {
+            throw new ModelCallError('bad_request', 'too_large', null, null, t('peer.models.too_large'));
+        }
+        if ($this->closed) {
+            throw new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).');
+        }
+        $this->lastUsed = microtime(true);
+        $this->requests++;
+        $stream = new ModelCallStream($silence, $deadline, $cancellation, function () use ($callKey): void {
+            try {
+                $this->request(A2a::CANCEL_MODEL_CALL, ['call' => $callKey], null, 10.0);
+            } catch (Throwable) {
+                // the neighbour stops the call itself when the connection is gone
+            }
+        });
+        /** @var DeferredFuture<array<array-key, mixed>> $deferred */
+        $deferred = new DeferredFuture();
+        $this->pending[$id] = $deferred;
+        $this->streams[$callKey] = $stream;
+        async(static function () use ($deferred, $stream): void {
+            try {
+                $answer = $deferred->getFuture()->await();
+            } catch (Throwable) {
+                $stream->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
+                return;
+            }
+            if (isset($answer['error']) && is_array($answer['error'])) {
+                $stream->fail(ModelCallError::fromRpc($answer['error']));
+            } else {
+                $stream->complete(isset($answer['result']) && is_array($answer['result']) ? $answer['result'] : []);
+            }
+        })->ignore();
+        async(function () use ($stream, $id, $callKey): void {
+            try {
+                $stream->result();
+            } catch (Throwable) {
+                // told to the caller
+            }
+            unset($this->pending[$id]);
+            if (($this->streams[$callKey] ?? null) === $stream) {
+                unset($this->streams[$callKey]);
+            }
+        })->ignore();
+        try {
+            $this->channel->send($frame);
+        } catch (Throwable) {
+            $stream->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
+        }
+        return $stream;
     }
 
     /**
@@ -181,6 +253,13 @@ final class A2aSocket {
                     // a notice of the other side: nothing is answered
                     $method = is_string($message['method']) ? $message['method'] : '';
                     $params = isset($message['params']) && is_array($message['params']) ? $message['params'] : [];
+                    $call = isset($params['call']) && is_string($params['call']) ? $params['call'] : '';
+                    $stream = ($method === A2a::MODEL_DELTA || $method === A2a::MODEL_CALL_UPDATE) ? ($this->streams[$call] ?? null) : null;
+                    if ($stream !== null) {
+                        // a piece of a running call goes to its own receiver, in the order it came
+                        $stream->event($params);
+                        continue;
+                    }
                     $notice = $this->notice;
                     if ($notice !== null && $method !== '') {
                         async(static fn() => $notice($method, $params))->ignore();
@@ -230,6 +309,11 @@ final class A2aSocket {
         $this->pending = [];
         foreach ($pending as $deferred) {
             $deferred->error(new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
+        }
+        $streams = $this->streams;
+        $this->streams = [];
+        foreach ($streams as $stream) {
+            $stream->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
         }
     }
 

@@ -21,6 +21,7 @@ AMPHP 智能体的智能体间通信部分，A2A v1.0：智能体由其 ECDSA P-
 | `A2aSocket`、`A2aChannel` | 双方密钥握手之后，在任意通道上的一条 JSON-RPC 连接；双向的请求和通知 |
 | `A2aLinks` | 与其他智能体之间的在线连接，双向均包含 |
 | `A2a` | 错误码、文件限制和方案、消息文本、multipart 上传 |
+| `Models\ModelCallStream`、`Models\ModelCallError`、`Models\PeerModelList` | 邻居的模型：列表、以片段流形式进行的调用、带种类的错误 |
 | `PeerEndpoint`、`IdentityKeys` | 应用需提供的内容：它对邻居的记录；它向选定邻居出示的密钥 |
 
 ## 使用
@@ -41,6 +42,29 @@ $directory = $client->peers($neighbour, $token);   // 它知道的智能体：�
 `peers` 权限时，它才会响应 `peers()`。
 
 错误文本为英文；可一次性提供你自己的：`Mercurius\Peer\Texts::translateWith(fn(string $key): string => ...)`。
+
+## 邻居的模型
+
+Mercurius 可以把自己提供方的模型交给另一个智能体使用。客户端负责列出并调用它们：
+
+```php
+$list = $client->models($neighbour, $token);            // PeerModelList：模型（名称、种类、窗口、价格、paid）以及你的限额
+$call = $client->callModel($neighbour, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
+foreach ($call as $piece) { /* ModelDelta：文本、推理、工具调用 */ }
+$result = $call->result();                              // 文本、工具调用、usage、usd；失败时抛出 ModelCallError
+$usage = $client->modelUsage($neighbour, $token, 'day'); // 你在对方那里花了多少，限额还剩多少
+```
+
+- 错误是一个值：`ModelCallError` 带有提供方错误的种类（`rate_limited`、`server` 等）、给出方拒绝的原因（`no_grant`、
+  `limit`、`busy`、`loop`、`too_large` 等）、`retryAfter` 和 `resetsAt`。
+- 调用的期限按静默计算：每个片段和存活信号都会延长等待，120 秒没有任何信号即中断，总时长上限 15 分钟。超过 28 MB
+  的请求在发送前就被拒绝。
+- 通过 WebSocket，片段以带调用键的 `ModelDelta` 通知到达；通过 HTTP，则为 `text/event-stream`，最后一个事件由邻居的
+  密钥签名。
+- 调用的文件单独传输：`putFile()` 和 `getFile()` 边读边写磁盘——经连接时按 180 000 字节分块，经 HTTP 时为一个流；
+  限额由你决定（`null` 表示不限）。
+- 调用路径是它经过的指纹列表；客户端会追加你的指纹，发现自己已在路径中的邻居会拒绝这个环。同一对智能体之间的第二个
+  连接会得到 `A2aAlreadyLinked`。
 
 ## 检查
 

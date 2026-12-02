@@ -10,6 +10,7 @@
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "amphp/amp": "^3",
+        "amphp/file": "^3",
         "amphp/http-client": "^5"
     },
     "require-dev": {

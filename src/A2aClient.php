@@ -5,12 +5,24 @@ declare(strict_types=1);
 namespace Mercurius\Peer;
 
 use Amp\Cancellation;
+use Amp\CancelledException;
+use Amp\File\File;
 use Amp\Http\Client\HttpClient;
 use Amp\Http\Client\Request;
+use Amp\Http\Client\Response;
+use Amp\Http\Client\StreamedContent;
+use Amp\NullCancellation;
+use Mercurius\Peer\Models\ModelCallError;
+use Mercurius\Peer\Models\ModelCallStream;
+use Mercurius\Peer\Models\PeerModelList;
 use RuntimeException;
 use SensitiveParameter;
 use Throwable;
 
+use function Amp\async;
+use function Amp\File\deleteFile;
+use function Amp\File\getSize;
+use function Amp\File\openFile;
 use function Mercurius\Peer\t;
 
 /**
@@ -244,11 +256,23 @@ final class A2aClient {
      * @return array{Request, string} the request and its number
      */
     private function signed(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, string $url, string $body): array {
+        [$request, $nonce] = $this->signedOfHash($peer, $token, $method, $url, hash('sha256', $body));
+        $request->setBody($body);
+        return [$request, $nonce];
+    }
+
+    /**
+     * The same, for a body counted by its hash (a file sent as a stream): the body is set by the caller.
+     *
+     * @param non-empty-string $method
+     * @return array{Request, string}
+     */
+    private function signedOfHash(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, string $url, string $bodyHash): array {
         $identity = $this->identityFor($peer);
         $timestamp = (string) time();
         $nonce = bin2hex(random_bytes(16));
         $path = parse_url($url, PHP_URL_PATH);
-        $request = new Request($url, $method, $body);
+        $request = new Request($url, $method);
         $request->setHeader('authorization', 'Bearer ' . $token);
         $request->setHeader('a2a-version', '1.0');
         $request->setHeader('x-a2a-key', base64_encode($identity->publicKey));
@@ -257,7 +281,7 @@ final class A2aClient {
         foreach ($this->about() as $claim => $value) {
             $request->setHeader('x-a2a-' . $claim, $value);
         }
-        $request->setHeader('x-a2a-signature', $identity->sign(AgentIdentity::requestData($method, is_string($path) ? $path : '/', $timestamp, $nonce, $body, $peer->peerUrl())));
+        $request->setHeader('x-a2a-signature', $identity->sign(AgentIdentity::requestDataOfHash($method, is_string($path) ? $path : '/', $timestamp, $nonce, $bodyHash, $peer->peerUrl())));
         return [$request, $nonce];
     }
 
@@ -354,36 +378,384 @@ final class A2aClient {
     }
 
     /**
+     * The models the neighbour gives this agent and the limit it set.
+     *
+     * spec: brief/network.md#методы-моделей-в-протоколе
+     * @param PeerEndpoint|A2aSocket $to a neighbour, or a live connection with an agent that connected here itself
+     */
+    public function models(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token = '', ?Cancellation $cancellation = null): PeerModelList {
+        return PeerModelList::parse($this->modelRequest($to, $token, A2a::LIST_MODELS, [], $cancellation));
+    }
+
+    /**
+     * Calls a model of the neighbour. The path is the fingerprints of the main keys the call went through; this agent
+     * adds its own, so a neighbour that finds itself in it refuses the loop.
+     *
+     * spec: brief/network.md#запрос-к-текстовой-модели
+     * @param array<string, mixed> $request
+     * @param list<string> $path
+     * @throws ModelCallError
+     */
+    public function callModel(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $call, string $model, string $kind, array $request, array $path, bool $stream, ?Cancellation $cancellation = null): ModelCallStream {
+        $params = ['call' => $call, 'model' => $model, 'kind' => $kind, 'request' => $request, 'path' => [...$path, $this->identity->fingerprint()], 'stream' => $stream];
+        try {
+            if ($to instanceof A2aSocket) {
+                return $to->callStream(A2a::CALL_MODEL, $params, $call, $cancellation);
+            }
+            if (self::transport($to) === 'ws' && $this->connect !== null) {
+                return $this->socket($to, $token)->callStream(A2a::CALL_MODEL, $params, $call, $cancellation);
+            }
+        } catch (ModelCallError $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new ModelCallError('network', null, null, null, $e->getMessage());
+        }
+        return $this->httpModelCall($to, $token, $params, $stream, $cancellation);
+    }
+
+    /**
+     * The state of a call: for a long one (a video) and for a repeat after a broken connection.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function modelCall(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $call, ?Cancellation $cancellation = null): array {
+        return $this->modelRequest($to, $token, A2a::GET_MODEL_CALL, ['call' => $call], $cancellation);
+    }
+
+    public function cancelModelCall(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $call, ?Cancellation $cancellation = null): void {
+        $this->modelRequest($to, $token, A2a::CANCEL_MODEL_CALL, ['call' => $call], $cancellation);
+    }
+
+    /**
+     * What this agent spent at the neighbour in a period: tokens and money by model, and what is left of its limit.
+     *
+     * spec: brief/network.md#расход-и-стоимость-моделей-соседа
+     * @return array<array-key, mixed>
+     */
+    public function modelUsage(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $period = 'day', ?Cancellation $cancellation = null): array {
+        return $this->modelRequest($to, $token, A2a::MODEL_USAGE, ['period' => $period], $cancellation);
+    }
+
+    /**
+     * Sends a file of a call to the neighbour, read from disk as it goes: in parts over a connection, as one stream
+     * over HTTP. A file over $max (null — no limit) is refused before the first byte.
+     *
+     * spec: brief/network.md#виды-моделей-и-файлы-соседа
+     * @return string the number the neighbour gave the file
+     * @throws ModelCallError
+     */
+    public function putFile(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $path, string $name, string $mime, ?int $max, ?Cancellation $cancellation = null): string {
+        $size = getSize($path);
+        if ($max !== null && $size > $max) {
+            throw new ModelCallError('bad_request', 'too_large', null, null, t('peer.models.too_large'));
+        }
+        if ($to instanceof A2aSocket) {
+            $socket = $to;
+        } elseif (self::transport($to) === 'ws' && $this->connect !== null) {
+            $socket = $this->socket($to, $token);
+        } else {
+            return $this->putFileHttp($to, $token, $path, $name, $mime, $size, $cancellation);
+        }
+        $file = openFile($path, 'r');
+        try {
+            $id = null;
+            $sent = 0;
+            $n = 0;
+            do {
+                $part = self::readPart($file, A2a::FILE_PART);
+                $sent += strlen($part);
+                $last = $sent >= $size || $part === '';
+                $params = ['file' => $id, 'n' => $n, 'last' => $last, 'raw' => base64_encode($part)];
+                if ($n === 0) {
+                    $params += ['name' => A2a::fileName($name), 'mime' => A2a::mediaType($mime, $name), 'size' => $size];
+                }
+                $id = self::fileId($socket->request(A2a::PUT_FILE_PART, $params, $cancellation, 60.0, true));
+                $n++;
+            } while (!$last);
+            return $id;
+        } catch (ModelCallError | CancelledException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw new ModelCallError('network', null, null, null, $e->getMessage());
+        } finally {
+            $file->close();
+        }
+    }
+
+    /**
+     * Takes a file of a call from the neighbour and writes it to $toPath as it comes. A file over $max (null — no
+     * limit) is cut off and deleted; so is a file whose signature does not hold.
+     *
+     * spec: brief/network.md#виды-моделей-и-файлы-соседа
+     * @throws ModelCallError
+     */
+    public function getFile(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $id, string $toPath, ?int $max, ?Cancellation $cancellation = null): void {
+        $socket = null;
+        $http = null;
+        if ($to instanceof A2aSocket) {
+            $socket = $to;
+        } elseif (self::transport($to) === 'ws' && $this->connect !== null) {
+            $socket = $this->socket($to, $token);
+        } else {
+            $http = $to;
+        }
+        $out = openFile($toPath, 'w');
+        try {
+            if ($http !== null) {
+                $this->getFileHttp($http, $token, $id, $out, $max, $cancellation);
+            } elseif ($socket !== null) {
+                $offset = 0;
+                while (true) {
+                    $part = $socket->request(A2a::GET_FILE_PART, ['file' => $id, 'offset' => $offset], $cancellation, 60.0, true);
+                    $raw = isset($part['raw']) && is_string($part['raw']) ? base64_decode($part['raw'], true) : false;
+                    $last = ($part['last'] ?? false) === true;
+                    if ($raw === false || ($raw === '' && !$last)) {
+                        throw new ModelCallError('server', null, null, null, t('peer.models.file_not_given'));
+                    }
+                    $offset += strlen($raw);
+                    if ($max !== null && $offset > $max) {
+                        throw new ModelCallError('bad_request', 'too_large', null, null, t('peer.models.too_large'));
+                    }
+                    $out->write($raw);
+                    if ($last) {
+                        break;
+                    }
+                }
+            }
+            $out->close();
+        } catch (Throwable $e) {
+            $out->close();
+            try {
+                deleteFile($toPath);
+            } catch (Throwable) {
+                // nothing was written
+            }
+            if ($e instanceof ModelCallError || $e instanceof CancelledException) {
+                throw $e;
+            }
+            throw new ModelCallError('network', null, null, null, $e->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<array-key, mixed>
+     * @throws ModelCallError
+     */
+    private function modelRequest(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $method, array $params, ?Cancellation $cancellation): array {
+        try {
+            if ($to instanceof A2aSocket) {
+                return $to->request($method, $params, $cancellation, 30.0, true);
+            }
+            return $this->call($to, $token, $method, $params, $cancellation, true);
+        } catch (ModelCallError | CancelledException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new ModelCallError('network', null, null, null, $e->getMessage());
+        }
+    }
+
+    /**
+     * A call over HTTP: one signed request. With a stream the answer is text/event-stream — `delta` events, comments as
+     * signs of life, then `result` and its `signature` by the neighbour's key; without — the whole result, up to
+     * A2a::MODEL_BODY_MAX.
+     *
+     * spec: brief/network.md#запрос-к-текстовой-модели
+     * ref: references/hermes-agent/gateway/platforms/api_server_openai_routes.py@e96221fa:L1155 (_write_sse_chat_completion) — events of a stream; here the last one is signed
+     * @param array<string, mixed> $params
+     */
+    private function httpModelCall(PeerEndpoint $peer, #[SensitiveParameter] string $token, array $params, bool $stream, ?Cancellation $cancellation): ModelCallStream {
+        [$request, $nonce, $size] = $this->rpcRequest($peer, $token, A2a::CALL_MODEL, $params);
+        if ($size > A2a::MODEL_BODY_MAX) {
+            throw new ModelCallError('bad_request', 'too_large', null, null, t('peer.models.too_large'));
+        }
+        if ($stream) {
+            $request->setHeader('accept', 'text/event-stream');
+        }
+        $request->setTransferTimeout(900);
+        $request->setInactivityTimeout(120);
+        $request->setBodySizeLimit(A2a::MODEL_BODY_MAX);
+        $calls = new ModelCallStream(120.0, 900.0, $cancellation);
+        async(function () use ($peer, $request, $nonce, $calls, $cancellation): void {
+            try {
+                $response = $this->http->request($request, $cancellation ?? new NullCancellation());
+                if (str_starts_with(strtolower($response->getHeader('content-type') ?? ''), 'text/event-stream')) {
+                    $this->readEvents($response, $peer->peerPublicKey(), $nonce, $calls, $cancellation);
+                    return;
+                }
+                $body = $response->getBody()->buffer($cancellation, A2a::MODEL_BODY_MAX);
+                self::finish($calls, $this->signedAnswer($response, $body, $peer->peerPublicKey(), $nonce));
+            } catch (CancelledException $e) {
+                $calls->fail($e);
+            } catch (ModelCallError $e) {
+                $calls->fail($e);
+            } catch (Throwable $e) {
+                $calls->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').'));
+            }
+        })->ignore();
+        return $calls;
+    }
+
+    private function readEvents(Response $response, string $peerKey, string $nonce, ModelCallStream $calls, ?Cancellation $cancellation): void {
+        $buffer = '';
+        $result = null;
+        $body = $response->getBody();
+        while (($chunk = $body->read($cancellation)) !== null) {
+            $buffer .= str_replace("\r\n", "\n", $chunk);
+            if (strlen($buffer) > A2a::MODEL_BODY_MAX) {
+                throw new ModelCallError('server', 'too_large', null, null, t('peer.models.too_large'));
+            }
+            while (($end = strpos($buffer, "\n\n")) !== false) {
+                $block = substr($buffer, 0, $end);
+                $buffer = substr($buffer, $end + 2);
+                $event = 'message';
+                $data = [];
+                foreach (explode("\n", $block) as $line) {
+                    if (str_starts_with($line, ':')) {
+                        $calls->event(['alive' => true]);
+                    } elseif (str_starts_with($line, 'event:')) {
+                        $event = trim(substr($line, 6));
+                    } elseif (str_starts_with($line, 'data:')) {
+                        $data[] = ltrim(substr($line, 5), ' ');
+                    }
+                }
+                $text = implode("\n", $data);
+                if ($event === 'delta') {
+                    $calls->event(self::json($text));
+                } elseif ($event === 'result') {
+                    $result = $text;
+                } elseif ($event === 'signature' && $result !== null) {
+                    if (!AgentIdentity::verify($peerKey, AgentIdentity::responseData($nonce, $result), $text)) {
+                        throw new ModelCallError('server', null, null, null, t('peer.models.unsigned'));
+                    }
+                    self::finish($calls, self::json($result));
+                    return;
+                }
+            }
+        }
+        throw new ModelCallError($result === null ? 'network' : 'server', null, null, null, t($result === null ? 'peer.models.silence' : 'peer.models.unsigned'));
+    }
+
+    /** @param array<array-key, mixed> $answer */
+    private static function finish(ModelCallStream $calls, array $answer): void {
+        if (isset($answer['error']) && is_array($answer['error'])) {
+            $calls->fail(ModelCallError::fromRpc($answer['error']));
+            return;
+        }
+        $calls->complete(isset($answer['result']) && is_array($answer['result']) ? $answer['result'] : []);
+    }
+
+    /** @return array<array-key, mixed> */
+    private static function json(string $text): array {
+        try {
+            /** @var mixed $data */
+            $data = json_decode($text, true, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+        return is_array($data) ? $data : [];
+    }
+
+    /** @param array<array-key, mixed> $result */
+    private static function fileId(array $result): string {
+        /** @var mixed $id */
+        $id = $result['file'] ?? null;
+        return is_string($id) && preg_match('~^[\w.-]{1,100}$~D', $id) === 1
+            ? $id
+            : throw new ModelCallError('server', null, null, null, t('peer.models.file_not_given'));
+    }
+
+    /** Up to $length bytes of a file: a read gives what is ready, a part is filled up to its size. */
+    private static function readPart(File $file, int $length): string {
+        $part = '';
+        while (strlen($part) < $length && ($chunk = $file->read(length: $length - strlen($part))) !== null) {
+            $part .= $chunk;
+        }
+        return $part;
+    }
+
+    private function putFileHttp(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $path, string $name, string $mime, int $size, ?Cancellation $cancellation): string {
+        $hash = hash_init('sha256');
+        $file = openFile($path, 'r');
+        try {
+            while (($chunk = $file->read(length: 1_048_576)) !== null) {
+                hash_update($hash, $chunk);
+            }
+        } finally {
+            $file->close();
+        }
+        $url = rtrim($peer->peerUrl(), '/') . '/a2a/model-files';
+        [$request, $nonce] = $this->signedOfHash($peer, $token, 'POST', $url, hash_final($hash));
+        $request->setBody(StreamedContent::fromFile($path, A2a::mediaType($mime, $name)));
+        $request->setHeader('x-a2a-file-name', rawurlencode(A2a::fileName($name)));
+        $request->setHeader('x-a2a-file-size', (string) $size);
+        $request->setTransferTimeout(0);
+        try {
+            return self::fileId($this->request($request, $cancellation, $peer->peerPublicKey(), $nonce, 120.0));
+        } catch (ModelCallError | CancelledException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new ModelCallError('network', null, null, null, $e->getMessage());
+        }
+    }
+
+    private function getFileHttp(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $id, File $out, ?int $max, ?Cancellation $cancellation): void {
+        [$request, $nonce] = $this->signed($peer, $token, 'GET', rtrim($peer->peerUrl(), '/') . '/a2a/files/' . rawurlencode($id), '');
+        $request->setTransferTimeout(0);
+        $request->setInactivityTimeout(120);
+        $request->setBodySizeLimit($max === null ? 0 : $max + 1);
+        $response = $this->http->request($request, $cancellation ?? new NullCancellation());
+        if ($response->getStatus() !== 200) {
+            throw new ModelCallError('server', null, null, null, t('peer.models.file_not_given'));
+        }
+        $hash = hash_init('sha256');
+        $written = 0;
+        $body = $response->getBody();
+        while (($chunk = $body->read($cancellation)) !== null) {
+            $written += strlen($chunk);
+            if ($max !== null && $written > $max) {
+                throw new ModelCallError('bad_request', 'too_large', null, null, t('peer.models.too_large'));
+            }
+            hash_update($hash, $chunk);
+            $out->write($chunk);
+        }
+        if (!AgentIdentity::verify($peer->peerPublicKey(), AgentIdentity::responseDataOfHash($nonce, hash_final($hash)), $response->getHeader('x-a2a-signature') ?? '')) {
+            throw new ModelCallError('server', null, null, null, t('peer.models.file_not_given'));
+        }
+    }
+
+    /**
      * @param array<string, mixed> $params
      * @return array<array-key, mixed>
      */
-    private function call(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, array $params, ?Cancellation $cancellation): array {
+    private function call(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, array $params, ?Cancellation $cancellation, bool $modelErrors = false): array {
         if (self::transport($peer) === 'ws' && $this->connect !== null) {
-            return $this->socket($peer, $token)->request($method, $params, $cancellation);
+            return $this->socket($peer, $token)->request($method, $params, $cancellation, 30.0, $modelErrors);
         }
-        $identity = $this->identityFor($peer);
-        $url = rtrim($peer->peerUrl(), '/') . '/a2a';
-        $body = json_encode(['jsonrpc' => '2.0', 'id' => bin2hex(random_bytes(4)), 'method' => $method, 'params' => $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        $timestamp = (string) time();
-        $nonce = bin2hex(random_bytes(16));
-        $path = parse_url($url, PHP_URL_PATH);
-        $request = new Request($url, 'POST', $body);
-        $request->setHeader('authorization', 'Bearer ' . $token);
-        $request->setHeader('content-type', 'application/json');
-        $request->setHeader('a2a-version', '1.0');
-        $request->setHeader('x-a2a-key', base64_encode($identity->publicKey));
-        $request->setHeader('x-a2a-timestamp', $timestamp);
-        $request->setHeader('x-a2a-nonce', $nonce);
-        foreach ($this->about() as $claim => $value) {
-            $request->setHeader('x-a2a-' . $claim, $value);
-        }
-        $request->setHeader('x-a2a-signature', $identity->sign(AgentIdentity::requestData('POST', is_string($path) ? $path : '/a2a', $timestamp, $nonce, $body, $peer->peerUrl())));
+        [$request, $nonce] = $this->rpcRequest($peer, $token, $method, $params);
         $data = $this->request($request, $cancellation, $peer->peerPublicKey(), $nonce);
         if (isset($data['error']) && is_array($data['error'])) {
+            if ($modelErrors) {
+                throw ModelCallError::fromRpc($data['error']);
+            }
             $message = isset($data['error']['message']) && is_string($data['error']['message']) ? $data['error']['message'] : 'error';
             throw new RuntimeException(t('peer.a2a_client.sosed_otkazal') . mb_substr($message, 0, 200));
         }
         return isset($data['result']) && is_array($data['result']) ? $data['result'] : throw new RuntimeException(t('peer.a2a_client.sosed_otvetil_bez_rezultata'));
+    }
+
+    /**
+     * A JSON-RPC request to POST /a2a, signed by the key chosen for the neighbour.
+     *
+     * @param array<string, mixed> $params
+     * @return array{Request, string, int} the request, its one-time number and the size of its body
+     */
+    private function rpcRequest(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, array $params): array {
+        $url = rtrim($peer->peerUrl(), '/') . '/a2a';
+        $body = json_encode(['jsonrpc' => '2.0', 'id' => bin2hex(random_bytes(4)), 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        [$request, $nonce] = $this->signed($peer, $token, 'POST', $url, $body);
+        $request->setHeader('content-type', 'application/json');
+        return [$request, $nonce, strlen($body)];
     }
 
     /** The open connection to the neighbour under the key chosen for it; a new one when the old one closed. */
@@ -415,15 +787,28 @@ final class A2aClient {
     }
 
     /** @return array<array-key, mixed> */
-    private function request(Request $request, ?Cancellation $cancellation, ?string $peerKey = null, string $nonce = ''): array {
-        $request->setTransferTimeout(30);
-        $request->setInactivityTimeout(30);
+    private function request(Request $request, ?Cancellation $cancellation, ?string $peerKey = null, string $nonce = '', ?float $inactivity = null): array {
+        if ($inactivity === null) {
+            $request->setTransferTimeout(30);
+            $request->setInactivityTimeout(30);
+        } else {
+            $request->setInactivityTimeout($inactivity);
+        }
         try {
             $response = $this->http->request($request, $cancellation ?? new \Amp\NullCancellation());
             $body = $response->getBody()->buffer($cancellation, 1_048_576);
         } catch (Throwable $e) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').');
         }
+        return $this->signedAnswer($response, $body, $peerKey, $nonce);
+    }
+
+    /**
+     * An answer of the neighbour, read whole: signed by its key, a JSON object.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function signedAnswer(Response $response, string $body, ?string $peerKey, string $nonce): array {
         if ($response->getStatus() === 404 && $peerKey !== null) {
             throw new A2aMoved(t('peer.a2a_client.moved'));
         }

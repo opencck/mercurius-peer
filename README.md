@@ -23,6 +23,7 @@ neighbour, the store of files) lives in the application: it depends on its parti
 | `A2aSocket`, `A2aChannel` | One JSON-RPC connection over any channel after a handshake of both keys; requests both ways and notices |
 | `A2aLinks` | The live connections with other agents, in both directions |
 | `A2a` | Error codes, file limits and scheme, the text of a message, a multipart upload |
+| `Models\ModelCallStream`, `Models\ModelCallError`, `Models\PeerModelList` | Models of a neighbour: the list, a call as a stream of pieces, an error with its kind |
 | `PeerEndpoint`, `IdentityKeys` | What an application gives: its record of a neighbour; the keys it presents to chosen neighbours |
 
 ## Use
@@ -44,6 +45,29 @@ request is a signed HTTP call. `peers()` is answered by a Mercurius only when th
 permission `peers`.
 
 Texts of errors are English; give your own once: `Mercurius\Peer\Texts::translateWith(fn(string $key): string => ...)`.
+
+## Models of a neighbour
+
+A Mercurius can give the models of its providers to another agent. The client lists them and calls them:
+
+```php
+$list = $client->models($neighbour, $token);            // PeerModelList: models (name, kind, window, price, paid) and your limit
+$call = $client->callModel($neighbour, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
+foreach ($call as $piece) { /* ModelDelta: text, reasoning, tool calls */ }
+$result = $call->result();                              // text, tool calls, usage, usd; throws ModelCallError
+$usage = $client->modelUsage($neighbour, $token, 'day'); // what you spent there and what is left of your limit
+```
+
+- An error is a value: `ModelCallError` carries the kind of a provider error (`rate_limited`, `server`, ...), the
+  reason the giver refused (`no_grant`, `limit`, `busy`, `loop`, `too_large`, ...), `retryAfter` and `resetsAt`.
+- The deadline of a call is silence: each piece and sign of life prolongs the wait, 120 s without one break the call,
+  15 minutes end it. A request over 28 MB is refused before it is sent.
+- Over a WebSocket the pieces come as `ModelDelta` notices with the key of the call; over HTTP as `text/event-stream`,
+  the last event signed by the neighbour's key.
+- Files of a call go apart: `putFile()` and `getFile()` read and write the disk as they go, in parts of 180 000 bytes
+  over a connection, as one stream over HTTP; the limit is yours (`null` — none).
+- The path of a call is the fingerprints it went through; the client adds yours, a neighbour that finds itself in it
+  refuses the loop. A second connection between the same two agents gets `A2aAlreadyLinked`.
 
 ## Checks
 

@@ -91,7 +91,12 @@ final class AgentIdentity {
      *        no good at another (a neighbour that got it cannot replay it elsewhere)
      */
     public static function requestData(string $method, string $path, string $timestamp, string $nonce, string $body, string $audience): string {
-        return implode("\n", ['a2a-request', self::audience($audience), strtoupper($method), $path, $timestamp, $nonce, hash('sha256', $body)]);
+        return self::requestDataOfHash($method, $path, $timestamp, $nonce, hash('sha256', $body), $audience);
+    }
+
+    /** The same for a body too large to hold: its sha256 counted while it is read from disk. */
+    public static function requestDataOfHash(string $method, string $path, string $timestamp, string $nonce, string $bodyHash, string $audience): string {
+        return implode("\n", ['a2a-request', self::audience($audience), strtoupper($method), $path, $timestamp, $nonce, $bodyHash]);
     }
 
     /**
@@ -124,7 +129,12 @@ final class AgentIdentity {
 
     /** What is signed in an answer: bound to the request by its one-time number. */
     public static function responseData(string $nonce, string $body): string {
-        return implode("\n", ['a2a-response', $nonce, hash('sha256', $body)]);
+        return self::responseDataOfHash($nonce, hash('sha256', $body));
+    }
+
+    /** The same for an answer written to disk as it comes: its sha256 counted on the way. */
+    public static function responseDataOfHash(string $nonce, string $bodyHash): string {
+        return implode("\n", ['a2a-response', $nonce, $bodyHash]);
     }
 
     /**
