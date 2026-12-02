@@ -50,9 +50,15 @@ final class A2aSocket {
     private ?\Closure $notice = null;
     /** @var array<string, ModelCallStream> running calls to the other side's models, by the key of a call */
     private array $streams = [];
+    /** fires when the connection closes: a call the other side runs here stops with it */
+    private readonly \Amp\DeferredCancellation $gone;
 
-    /** @param (\Closure(array<array-key, mixed>): array<string, mixed>)|null $serve answers a request of the other side */
+    /**
+     * @param (\Closure(array<array-key, mixed>, self): array<string, mixed>)|null $serve answers a request of the other
+     *        side; it gets this connection too, to send notices of a call and to stop it when the connection closes
+     */
     private function __construct(private readonly A2aChannel $channel, private readonly ?\Closure $serve = null) {
+        $this->gone = new \Amp\DeferredCancellation();
         $this->lastUsed = microtime(true);
         $this->reading = async($this->read(...));
         $this->reading->ignore();
@@ -61,7 +67,7 @@ final class A2aSocket {
     /**
      * The follower's end once the leader proved its key: requests of the leader go to $serve.
      *
-     * @param \Closure(array<array-key, mixed>): array<string, mixed> $serve
+     * @param \Closure(array<array-key, mixed>, self): array<string, mixed> $serve
      */
     public static function accepted(A2aChannel $channel, \Closure $serve): self {
         return new self($channel, $serve);
@@ -73,7 +79,7 @@ final class A2aSocket {
     }
 
     /**
-     * @param (\Closure(array<array-key, mixed>): array<string, mixed>)|null $serve answers requests of the neighbour
+     * @param (\Closure(array<array-key, mixed>, self): array<string, mixed>)|null $serve answers requests of the neighbour
      * @param array{name?: string, url?: string} $about what this agent tells of itself: a neighbour that does not know
      *        it yet shows this to its owner
      * @param string $audience the address this agent dialed: both signatures of the handshake name it, so a handshake
@@ -240,6 +246,15 @@ final class A2aSocket {
         return !$this->closed && !$this->channel->isClosed();
     }
 
+    /**
+     * Fires when the connection closes: what the other side asked for here stops with it.
+     *
+     * spec: brief/network.md#отдающая-сторона — a closed connection stops the call at the provider
+     */
+    public function gone(): \Amp\Cancellation {
+        return $this->gone->getCancellation();
+    }
+
     public function close(): void {
         $this->channel->close();
         $this->fail();
@@ -295,7 +310,7 @@ final class A2aSocket {
         $id = $request['id'] ?? null;
         $answer = $this->serve === null
             ? A2a::error($id, A2a::ERR_UNAUTHORIZED, 'this agent takes no requests on this connection')
-            : ($this->serve)($request);
+            : ($this->serve)($request, $this);
         try {
             $this->channel->send(json_encode($answer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         } catch (Throwable) {
@@ -305,6 +320,9 @@ final class A2aSocket {
 
     private function fail(): void {
         $this->closed = true;
+        if (!$this->gone->isCancelled()) {
+            $this->gone->cancel();
+        }
         $pending = $this->pending;
         $this->pending = [];
         foreach ($pending as $deferred) {

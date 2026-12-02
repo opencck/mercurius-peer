@@ -49,7 +49,7 @@ final class A2aClient {
         private readonly ?\Closure $connect = null,
         /** live connections with other agents, in both directions */
         private readonly ?A2aLinks $links = null,
-        /** @var (\Closure(string, string, string): ((\Closure(array<array-key, mixed>): array<string, mixed>)|null))|null who answers the neighbour's requests: by its key, name and address */
+        /** @var (\Closure(string, string, string): ((\Closure(array<array-key, mixed>, A2aSocket): array<string, mixed>)|null))|null who answers the neighbour's requests: by its key, name and address */
         private readonly ?\Closure $serveFor = null,
         /** the public address of this agent: a neighbour that does not know it yet shows it and its name to its owner */
         private readonly string $self = '',
