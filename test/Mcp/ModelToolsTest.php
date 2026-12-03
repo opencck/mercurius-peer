@@ -75,6 +75,74 @@ final class ModelToolsTest extends TestCase {
         self::assertFalse($tools['model_call']['annotations']['readOnlyHint'] ?? true);
     }
 
+    /** spec: brief/skills-mcp.md#провайдеры-моделей-от-mcp — the core keeps only ids of the form of the contract */
+    public function testNamesOfModelsTakeTheFormOfTheContractAndAreCalledByIt(): void {
+        $this->link->results['ListModels'] = ['models' => [
+            ['id' => 'claude:claude-opus-5', 'kind' => 'chat'],
+            ['id' => 'openrouter:anthropic/claude-x', 'kind' => 'chat'],
+            ['id' => 'a@b/c/d', 'kind' => 'image'],
+        ]];
+        $this->link->answer = ['text' => 'ok'];
+
+        $ids = array_map(static fn(mixed $row): mixed => self::dig($row, 'id'), (array) (self::data($this->call('models_list'))['models'] ?? []));
+
+        self::assertSame(['claude.claude-opus-5', 'openrouter.anthropic/claude-x', 'a.b/c:d'], $ids);
+        foreach ($ids as $id) {
+            // the contract of the core: packages/mcp-client/src/Models/ModelsContract.php (ID)
+            self::assertMatchesRegularExpression('~^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:/[A-Za-z0-9._:-]{1,63})?\z~', $id);
+        }
+        self::assertFalse($this->call('model_call', ['model' => 'claude.claude-opus-5', 'messages' => [['role' => 'user', 'content' => 'x']]])['isError']);
+        self::assertFalse($this->call('model_call', ['model' => 'claude:claude-opus-5', 'messages' => [['role' => 'user', 'content' => 'x']]])['isError'], 'the name of Mercurius is taken too');
+        self::assertSame(['claude:claude-opus-5', 'claude:claude-opus-5'], array_column($this->link->calls, 1));
+    }
+
+    public function testANameOutsideTheFormIsAHashThatStillCalls(): void {
+        $long = 'p:' . str_repeat('m', 120);
+        $this->link->results['ListModels'] = ['models' => [['id' => $long, 'kind' => 'chat']]];
+        $this->link->answer = ['text' => 'ok'];
+
+        $id = self::dig(self::data($this->call('models_list')), 'models', 0, 'id');
+
+        self::assertIsString($id);
+        self::assertMatchesRegularExpression('~^m-[0-9a-f]{16}$~', $id);
+        self::assertFalse($this->call('model_call', ['model' => $id, 'messages' => [['role' => 'user', 'content' => 'x']]])['isError']);
+        self::assertSame($long, $this->link->calls[0][1] ?? null);
+    }
+
+    public function testAFailureOfThisComputerIsAnAnswerNotACrash(): void {
+        $this->link->fail = new \Exception('disk is full');
+
+        $result = $this->call('model_call', ['model' => 'see', 'question' => 'Кто?', 'files' => [['name' => 'a.png', 'mime_type' => 'image/png', 'content_base64' => base64_encode('png')]]]);
+
+        self::assertTrue($result['isError']);
+        self::assertStringContainsString('disk is full', (string) json_encode($result['content']));
+    }
+
+    public function testABreakWhileAVideoIsMadeIsNotTheEndOfIt(): void {
+        $this->link->stateRefuse = new ModelCallError('network', null, null, null, 'The connection broke');
+
+        $result = $this->call('model_call_get', ['id' => 'mcp-1']);
+
+        self::assertFalse($result['isError'], 'the provider of the core waits on');
+        self::assertSame(['done' => false], self::data($result));
+    }
+
+    /** spec: brief/network.md#запрос-к-текстовой-модели — the signature of a call and the reasoning cross the chain */
+    public function testSignaturesAndReasoningCrossBothWays(): void {
+        $this->link->answer = ['text' => '', 'reasoning' => 'думаю', 'toolCalls' => [['id' => 'c2', 'name' => 'search', 'arguments' => '{}', 'signature' => 'sig2']]];
+
+        $result = $this->call('model_call', ['model' => 'gpt', 'messages' => [
+            ['role' => 'assistant', 'content' => '', 'reasoning' => 'раньше', 'tool_calls' => [['id' => 'c1', 'name' => 'search', 'arguments' => '{}', 'signature' => 'sig1']]],
+            ['role' => 'tool', 'content' => 'нашлось', 'tool_call_id' => 'c1'],
+        ], 'tools' => [['name' => 'search']]]);
+
+        $request = $this->link->calls[0][3] ?? [];
+        self::assertSame('sig1', self::dig($request, 'messages', 0, 'toolCalls', 0, 'signature'));
+        self::assertSame('раньше', self::dig($request, 'messages', 0, 'reasoning'));
+        self::assertSame('sig2', self::dig(self::data($result), 'tool_calls', 0, 'signature'));
+        self::assertSame('думаю', self::data($result)['reasoning'] ?? null);
+    }
+
     public function testTheCatalogFollowsTheContract(): void {
         $models = self::data($this->call('models_list'))['models'] ?? null;
 
@@ -221,6 +289,8 @@ final class ModelLink implements Link {
     /** @var list<array{string, string, string}> */
     public array $put = [];
     public string $fileBytes = '';
+    public ?\Throwable $fail = null;
+    public ?ModelCallError $stateRefuse = null;
 
     public function card(): array {
         return ['name' => 'Mercurius'];
@@ -249,10 +319,16 @@ final class ModelLink implements Link {
 
     public function modelState(string $call): array {
         $this->stated[] = $call;
+        if ($this->stateRefuse !== null) {
+            throw $this->stateRefuse;
+        }
         return array_shift($this->states) ?? [];
     }
 
     public function putFile(string $name, string $mime, string $bytes): string {
+        if ($this->fail !== null) {
+            throw $this->fail;
+        }
         $this->put[] = [$name, $mime, $bytes];
         return 'f' . count($this->put);
     }

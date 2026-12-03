@@ -36,6 +36,12 @@ final class ModelTools {
     private const PERIODS = ['day', 'week', 'month'];
     /** the arguments of the kinds of media that go to the model as they are */
     private const MEDIA_ARGS = ['prompt', 'aspect_ratio', 'text', 'voice', 'instructions', 'duration', 'resolution', 'question'];
+    /**
+     * The id of a row the core keeps: a name, then one optional part after a slash that may hold colons.
+     * ref: packages/mcp-client/src/Models/ModelsContract.php (ID) — the same form; a name of Mercurius outside it
+     * (`claude:claude-opus-5`, several slashes, `@`) is put into it, and a call takes either.
+     */
+    private const CONTRACT_ID = '~^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:/[A-Za-z0-9._:-]{1,63})?\z~';
     private const SOURCE = 'mercurius';
     private const JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE;
 
@@ -93,7 +99,8 @@ final class ModelTools {
             $kind = in_array($e->reason, ['limit', 'paused'], true) ? 'quota' : $e->kind;
             $error = ['kind' => $kind, 'reason' => $e->reason, 'retryAfter' => $e->retryAfter, 'resetsAt' => $e->resetsAt];
             return self::answer([self::text(($kind === 'quota' ? 'quota: ' : '') . $e->getMessage())], true, ['error' => $error]);
-        } catch (RuntimeException $e) {
+        } catch (\Throwable $e) {
+            // a failure of this computer (a full disk, a temporary directory it cannot write) is an answer, not the end of the server
             return self::refused($e->getMessage());
         }
     }
@@ -101,14 +108,15 @@ final class ModelTools {
     /** @return Result */
     private function models(): array {
         $list = $this->catalog(true);
-        $rows = array_map(self::row(...), $list->models);
+        $ids = self::contractIds($list);
+        $rows = array_map(static fn(PeerModel $m): array => self::row($m, $ids[$m->id] ?? $m->id), $list->models);
         $data = ['models' => $rows] + ($list->limit === null ? [] : ['limit' => $list->limit]);
         return self::answer([self::text(Frame::wrap(self::SOURCE, (string) json_encode($data, self::JSON)))], false, $data);
     }
 
     /** @return array<string, mixed> a row of the catalog of the contract */
-    private static function row(PeerModel $model): array {
-        $row = ['id' => $model->id, 'kind' => $model->kind, 'tool' => 'model_call'];
+    private static function row(PeerModel $model, string $id): array {
+        $row = ['id' => $id, 'kind' => $model->kind, 'tool' => 'model_call'];
         if ($model->kind === 'film') {
             $row['result_tool'] = 'model_call_get';
         }
@@ -120,6 +128,48 @@ final class ModelTools {
             }
         }
         return $model->context === null ? $row : $row + ['context' => $model->context];
+    }
+
+    /**
+     * The id of each model in the form of the contract: as it is when it fits; otherwise the colons of the name become
+     * dots, the slashes after the first — colons, other signs — dashes; what still does not fit, or would be taken twice,
+     * is `m-` and a hash of the name.
+     *
+     * @return array<string, string> the name of Mercurius → the id of the row
+     */
+    private static function contractIds(PeerModelList $list): array {
+        $ids = [];
+        $taken = [];
+        foreach ($list->models as $model) {
+            if (isset($ids[$model->id])) {
+                continue;
+            }
+            $id = self::contractId($model->id);
+            if (isset($taken[$id])) {
+                $id = 'm-' . substr(hash('sha256', $model->id), 0, 16);
+            }
+            $ids[$model->id] = $id;
+            $taken[$id] = true;
+        }
+        return $ids;
+    }
+
+    private static function contractId(string $name): string {
+        if (preg_match(self::CONTRACT_ID, $name) === 1) {
+            return $name;
+        }
+        $head = $name;
+        $tail = null;
+        $slash = strpos($name, '/');
+        if ($slash !== false) {
+            $head = substr($name, 0, $slash);
+            $tail = substr($name, $slash + 1);
+        }
+        $id = (string) preg_replace('~[^A-Za-z0-9._-]~', '.', $head);
+        if ($tail !== null) {
+            $id .= '/' . (string) preg_replace('~[^A-Za-z0-9._:-]~', '-', str_replace('/', ':', $tail));
+        }
+        return preg_match(self::CONTRACT_ID, $id) === 1 ? $id : 'm-' . substr(hash('sha256', $name), 0, 16);
     }
 
     private function catalog(bool $fresh): PeerModelList {
@@ -134,8 +184,7 @@ final class ModelTools {
      * @return Result
      */
     private function modelCall(array $args): array {
-        $id = self::need($args, 'model');
-        $kind = $this->kindOf($id, $args);
+        [$id, $kind] = $this->kindOf(self::need($args, 'model'), $args);
         $request = $kind === 'chat' ? self::chat($args) : $this->media($args);
         $call = 'mcp-' . bin2hex(random_bytes(8));
         $result = $this->link->modelCall($call, $id, $kind, $request);
@@ -146,24 +195,26 @@ final class ModelTools {
     }
 
     /**
-     * The kind of the call: the only kind of the model, the one asked for, or the one its arguments point to.
+     * The name of the model in Mercurius and the kind of the call: the only kind of the model, the one asked for, or
+     * the one its arguments point to.
      *
      * @param array<array-key, mixed> $args
+     * @return array{string, string}
      */
-    private function kindOf(string $id, array $args): string {
-        $kinds = $this->kinds($id, false);
+    private function kindOf(string $id, array $args): array {
+        [$name, $kinds] = $this->kinds($id, false);
         if ($kinds === []) {
-            $kinds = $this->kinds($id, true);
+            [$name, $kinds] = $this->kinds($id, true);
         }
         if ($kinds === []) {
             throw new RuntimeException('No model ' . mb_substr($id, 0, 200) . ' among the models given to you: see models_list');
         }
         $asked = self::string($args, 'kind');
         if ($asked !== '') {
-            return in_array($asked, $kinds, true) ? $asked : throw new RuntimeException('The model ' . $id . ' does not do ' . $asked . ': it does ' . implode(', ', $kinds));
+            return in_array($asked, $kinds, true) ? [$name, $asked] : throw new RuntimeException('The model ' . $id . ' does not do ' . $asked . ': it does ' . implode(', ', $kinds));
         }
         if (count($kinds) === 1) {
-            return $kinds[0];
+            return [$name, $kinds[0]];
         }
         $guess = match (true) {
             isset($args['messages']) => 'chat',
@@ -172,18 +223,30 @@ final class ModelTools {
             isset($args['text']) => 'voice',
             default => 'speech',
         };
-        return in_array($guess, $kinds, true) ? $guess : throw new RuntimeException('The model ' . $id . ' does ' . implode(', ', $kinds) . ': say which with kind');
+        return in_array($guess, $kinds, true) ? [$name, $guess] : throw new RuntimeException('The model ' . $id . ' does ' . implode(', ', $kinds) . ': say which with kind');
     }
 
-    /** @return list<string> */
+    /**
+     * The kinds of a model named by its name in Mercurius or by its id of the catalog.
+     *
+     * @return array{string, list<string>}
+     */
     private function kinds(string $id, bool $fresh): array {
+        $list = $this->catalog($fresh);
+        $name = $id;
+        foreach (self::contractIds($list) as $own => $contract) {
+            if ($own === $id || $contract === $id) {
+                $name = $own;
+                break;
+            }
+        }
         $kinds = [];
-        foreach ($this->catalog($fresh)->models as $model) {
-            if ($model->id === $id) {
+        foreach ($list->models as $model) {
+            if ($model->id === $name) {
                 $kinds[] = $model->kind;
             }
         }
-        return $kinds;
+        return [$name, $kinds];
     }
 
     /** @param array<array-key, mixed> $args */
@@ -213,13 +276,17 @@ final class ModelTools {
             foreach (self::rows($message['tool_calls'] ?? null) as $call) {
                 /** @var mixed $arguments */
                 $arguments = $call['arguments'] ?? '{}';
-                $calls[] = ['id' => self::string($call, 'id'), 'name' => self::string($call, 'name'), 'arguments' => is_string($arguments) ? $arguments : (string) json_encode($arguments === [] ? new \stdClass() : $arguments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
+                $calls[] = ['id' => self::string($call, 'id'), 'name' => self::string($call, 'name'), 'arguments' => is_string($arguments) ? $arguments : (string) json_encode($arguments === [] ? new \stdClass() : $arguments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)] + self::signature($call);
             }
             if ($calls !== []) {
                 $wire['toolCalls'] = $calls;
             }
             if (self::string($message, 'tool_call_id') !== '') {
                 $wire['toolCallId'] = self::string($message, 'tool_call_id');
+            }
+            // spec: brief/network.md#запрос-к-текстовой-модели — the reasoning and the signatures of calls go back to the model
+            if (self::string($message, 'reasoning') !== '') {
+                $wire['reasoning'] = self::string($message, 'reasoning');
             }
             $messages[] = $wire;
         }
@@ -283,7 +350,7 @@ final class ModelTools {
     private static function chatAnswer(array $result): array {
         $calls = [];
         foreach (self::rows($result['toolCalls'] ?? null) as $call) {
-            $calls[] = ['id' => self::string($call, 'id'), 'name' => self::string($call, 'name'), 'arguments' => self::string($call, 'arguments')];
+            $calls[] = ['id' => self::string($call, 'id'), 'name' => self::string($call, 'name'), 'arguments' => self::string($call, 'arguments')] + self::signature($call);
         }
         $usage = isset($result['usage']) && is_array($result['usage']) ? $result['usage'] : [];
         /** @var mixed $usd */
@@ -293,7 +360,8 @@ final class ModelTools {
             'tool_calls' => $calls,
             'finish' => self::string($result, 'finish'),
             'usage' => ['input' => self::count($usage['input'] ?? null), 'output' => self::count($usage['output'] ?? null)],
-        ] + ((is_int($usd) || is_float($usd)) && $usd >= 0 ? ['usd' => $usd] : []);
+        ] + ((is_int($usd) || is_float($usd)) && $usd >= 0 ? ['usd' => $usd] : [])
+            + (self::string($result, 'reasoning') === '' ? [] : ['reasoning' => self::string($result, 'reasoning')]);
         return self::answer([self::text(Frame::wrap(self::SOURCE, $data['text']))], false, $data);
     }
 
@@ -331,7 +399,15 @@ final class ModelTools {
 
     /** @return Result */
     private function state(string $call): array {
-        $state = $this->link->modelState($call);
+        try {
+            $state = $this->link->modelState($call);
+        } catch (ModelCallError $e) {
+            if ($e->kind !== 'network') {
+                throw $e;
+            }
+            // the connection broke while the video is made: the call lives on, the provider of the core asks again
+            return self::answer([self::text('Not ready yet: the connection broke, ask again later')], false, ['done' => false]);
+        }
         if (($state['state'] ?? null) === 'working') {
             return self::answer([self::text('Not ready yet: ask again later')], false, ['done' => false]);
         }
@@ -388,6 +464,14 @@ final class ModelTools {
         /** @var mixed $value */
         $value = $from[$key] ?? null;
         return is_string($value) ? $value : '';
+    }
+
+    /**
+     * @param array<array-key, mixed> $call
+     * @return array{signature?: string}
+     */
+    private static function signature(array $call): array {
+        return self::string($call, 'signature') === '' ? [] : ['signature' => self::string($call, 'signature')];
     }
 
     private static function count(mixed $value): int {
