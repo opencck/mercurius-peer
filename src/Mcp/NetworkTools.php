@@ -22,6 +22,8 @@ final class NetworkTools {
     public const WAIT_MAX = 600;
     private const POLL = 2.0;
     private const TEXT_MAX = 4000;
+    /** the answer of a task the client reads; a longer one is cut */
+    private const ANSWER_MAX = 100_000;
     private const EVENTS_LIMIT = 50;
     private const SOURCE = 'mercurius';
     private const JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE;
@@ -134,9 +136,14 @@ final class NetworkTools {
         $task = A2aClient::taskOf($this->link->send($text, $files, $context === '' ? null : $context));
         $wait = min(self::WAIT_MAX, max(0, self::integer($args, 'wait') ?? 0));
         $id = A2aClient::taskId($task);
-        for ($spent = 0.0; $id !== null && $spent < $wait && !in_array(A2aClient::state($task), self::ENDED, true); $spent += self::POLL) {
-            ($this->pause)(self::POLL);
-            $task = A2aClient::taskOf($this->link->request('GetTask', ['id' => $id]));
+        try {
+            for ($spent = 0.0; $id !== null && $spent < $wait && !in_array(A2aClient::state($task), self::ENDED, true); $spent += self::POLL) {
+                ($this->pause)(self::POLL);
+                $task = A2aClient::taskOf($this->link->request('GetTask', ['id' => $id]));
+            }
+        } catch (RuntimeException $e) {
+            // the message is already with the agent: sending it again would give it twice
+            return self::refused('The message was sent as task ' . (string) $id . ', but waiting for it broke (' . $e->getMessage() . '): look at it with task_get');
         }
         return self::task($task);
     }
@@ -161,7 +168,11 @@ final class NetworkTools {
      */
     private static function task(array $task): array {
         $files = array_map(static fn(array $f): string => $f['name'], A2aClient::answerFiles($task));
-        $view = ['id' => A2aClient::taskId($task) ?? '', 'context' => A2aClient::contextOf($task), 'state' => A2aClient::state($task), 'answer' => A2aClient::answer($task), 'files' => $files];
+        $answer = A2aClient::answer($task);
+        if (mb_strlen($answer) > self::ANSWER_MAX) {
+            $answer = mb_substr($answer, 0, self::ANSWER_MAX) . "\n[cut: the answer is longer than " . self::ANSWER_MAX . ' characters]';
+        }
+        $view = ['id' => A2aClient::taskId($task) ?? '', 'context' => A2aClient::contextOf($task), 'state' => A2aClient::state($task), 'answer' => $answer, 'files' => $files];
         return self::shown($view);
     }
 
@@ -170,7 +181,8 @@ final class NetworkTools {
      * @return Result
      */
     private static function shown(array $data): array {
-        return self::answer(Frame::wrap(self::SOURCE, (string) json_encode($data, self::JSON)), false, $data);
+        // no structuredContent: a client may hand it to the model without the frame
+        return self::answer(Frame::wrap(self::SOURCE, (string) json_encode($data, self::JSON)), false);
     }
 
     /** @return Result */
