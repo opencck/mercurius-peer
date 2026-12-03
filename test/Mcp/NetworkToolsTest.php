@@ -227,6 +227,7 @@ final class NetworkToolsTest extends TestCase {
         $send = array_values(array_filter(NetworkTools::list(), static fn(array $tool): bool => $tool['name'] === 'message_send'))[0];
 
         self::assertStringContainsString('owner', $send['description'], 'the client learns how to reach the owner');
+        self::assertStringContainsString('use ask', $send['description'], 'and that a chat sees only ask and post');
         self::assertStringContainsString('"wait":{"type":"integer","minimum":0,"maximum":' . NetworkTools::WAIT_MAX . '}', (string) json_encode($send['inputSchema']));
     }
 

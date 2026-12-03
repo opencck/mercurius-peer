@@ -68,7 +68,7 @@ final class NetworkTools {
         $write = ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true];
         return [
             ['name' => 'agent_card', 'description' => 'The card of the Mercurius agent: its name, what it can do, how to reach it.', 'inputSchema' => $none, 'annotations' => $read],
-            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds (at most ' . self::WAIT_MAX . ') for the answer; else, or while it still works, read it with task_get. The agent can pass a message or a file on to its owner or to a person: ask it to, and it writes with its own tools, as its owner allows. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
+            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds (at most ' . self::WAIT_MAX . ') for the answer; else, or while it still works, read it with task_get. The answer comes back only to you, not into a chat: for the people of a project or a chat to see the question and the answer, use ask. The agent can pass a message or a file on to its owner or to a person: ask it to, and it writes with its own tools, as its owner allows. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
                 'text' => ['type' => 'string', 'maxLength' => 100_000],
                 'context' => ['type' => 'string', 'maxLength' => 100, 'description' => 'The contextId of an earlier task: the agent goes on in that conversation.'],
                 'files' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 4096], 'maxItems' => A2a::COUNT_MAX],
@@ -85,7 +85,7 @@ final class NetworkTools {
             ['name' => 'stream_unsubscribe', 'description' => 'Stops the events of a stream of a place.', 'inputSchema' => $stream, 'annotations' => $write],
             ['name' => 'places', 'description' => 'The chats and topics you may write in (post) and ask in (ask).', 'inputSchema' => $none, 'annotations' => $read],
             ['name' => 'post', 'description' => 'Writes into a place or into the places of a project under your name; people there read it, nobody answers.', 'inputSchema' => $place, 'annotations' => $write],
-            ['name' => 'ask', 'description' => 'Asks in a place: the agent there answers in the place, and the answer comes back as a task (task_get).', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'ask', 'description' => 'Asks in a place: the question and the answer of the agent are seen there by its people, and the answer comes back to you as a task (task_get). With project — in the place of that project.', 'inputSchema' => $place, 'annotations' => $write],
             ['name' => 'events', 'description' => 'Events of your projects, streams and tasks after the cursor (0 — from the oldest kept). gap means some were lost.', 'inputSchema' => ['type' => 'object', 'properties' => ['cursor' => ['type' => 'integer', 'minimum' => 0], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'additionalProperties' => false], 'annotations' => $read],
             ['name' => 'peers', 'description' => 'The agents this Mercurius knows, if its owner lets you see them.', 'inputSchema' => $none, 'annotations' => $read],
             ...ModelTools::list(),
