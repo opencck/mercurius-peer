@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mercurius\Peer\Mcp;
 
+use Mercurius\Peer\Models\ModelCallError;
 use RuntimeException;
 
 /**
@@ -46,4 +47,41 @@ interface Link {
      * @throws RuntimeException
      */
     public function download(string $id, string $name): array;
+
+    /**
+     * Calls a model the agent gives (CallModel), without a stream: the result of the call, or for a long one
+     * `{"state": "working"}`.
+     *
+     * spec: brief/network.md#модели-через-mcp
+     * @param array<string, mixed> $request the request of the kind, files as references a2a-file:
+     * @return array<array-key, mixed>
+     * @throws ModelCallError the giving side refused, with its kind and reason
+     * @throws RuntimeException
+     */
+    public function modelCall(string $call, string $model, string $kind, array $request): array;
+
+    /**
+     * The state of a call (GetModelCall): `{"state": "working"}` or its result.
+     *
+     * @return array<array-key, mixed>
+     * @throws ModelCallError
+     * @throws RuntimeException
+     */
+    public function modelState(string $call): array;
+
+    /**
+     * Gives a file of a call ahead of it; the number the agent gave it.
+     *
+     * @throws ModelCallError
+     * @throws RuntimeException
+     */
+    public function putFile(string $name, string $mime, string $bytes): string;
+
+    /**
+     * A file of the result of a call by its number, no larger than $max bytes.
+     *
+     * @throws ModelCallError
+     * @throws RuntimeException
+     */
+    public function getFile(string $id, int $max): string;
 }

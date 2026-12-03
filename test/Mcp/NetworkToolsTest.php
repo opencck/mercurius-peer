@@ -40,19 +40,21 @@ final class NetworkToolsTest extends TestCase {
 
     /**
      * @param array<string, mixed> $args
-     * @return array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>}
+     * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>}
      */
     private function call(string $name, array $args = []): array {
         return $this->tools->call($name, $args);
     }
 
-    /** @param array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>} $result */
+    /** @param array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>} $result */
     private static function text(array $result): string {
-        return $result['content'][0]['text'] ?? '';
+        /** @var mixed $text */
+        $text = $result['content'][0]['text'] ?? '';
+        return is_string($text) ? $text : '';
     }
 
     /**
-     * @param array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>} $result
+     * @param array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>} $result
      * @return array<array-key, mixed>
      */
     private static function data(array $result): array {
@@ -69,7 +71,7 @@ final class NetworkToolsTest extends TestCase {
     }
 
     /**
-     * @param array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>} $result
+     * @param array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>} $result
      * @return list<string>
      */
     private static function kinds(array $result): array {
@@ -89,7 +91,7 @@ final class NetworkToolsTest extends TestCase {
     public function testTheListNamesEveryToolWithItsHints(): void {
         $tools = array_column(NetworkTools::list(), null, 'name');
 
-        self::assertSame(['agent_card', 'message_send', 'task_get', 'task_cancel', 'file_get', 'projects', 'project_subscribe', 'project_unsubscribe', 'streams', 'stream_subscribe', 'stream_unsubscribe', 'places', 'post', 'ask', 'events', 'peers'], array_keys($tools));
+        self::assertSame(['agent_card', 'message_send', 'task_get', 'task_cancel', 'file_get', 'projects', 'project_subscribe', 'project_unsubscribe', 'streams', 'stream_subscribe', 'stream_unsubscribe', 'places', 'post', 'ask', 'events', 'peers', 'models_list', 'model_call', 'model_call_get', 'model_call_cancel', 'models_usage'], array_keys($tools));
         foreach (['agent_card', 'task_get', 'projects', 'streams', 'places', 'events', 'peers'] as $read) {
             self::assertTrue($tools[$read]['annotations']['readOnlyHint'] ?? false, $read);
         }
@@ -293,5 +295,21 @@ final class FakeLink implements Link {
 
     public function download(string $id, string $name): array {
         return ['name' => $name, 'bytes' => 'downloaded ' . $id];
+    }
+
+    public function modelCall(string $call, string $model, string $kind, array $request): array {
+        throw new RuntimeException('no models here');
+    }
+
+    public function modelState(string $call): array {
+        throw new RuntimeException('no models here');
+    }
+
+    public function putFile(string $name, string $mime, string $bytes): string {
+        throw new RuntimeException('no models here');
+    }
+
+    public function getFile(string $id, int $max): string {
+        throw new RuntimeException('no models here');
     }
 }

@@ -16,7 +16,7 @@ use Throwable;
  *
  * spec: brief/network.md#инструменты-mcp-сети
  *
- * @psalm-type Result = array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>}
+ * @psalm-type Result = array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>}
  */
 final class NetworkTools {
     public const WAIT_MAX = 600;
@@ -40,7 +40,12 @@ final class NetworkTools {
         private readonly Closure $readFile,
         private readonly Closure $saveFile,
         private readonly Closure $pause,
-    ) {}
+    ) {
+        $this->models = new ModelTools($link, $saveFile);
+    }
+
+    /** spec: brief/network.md#модели-через-mcp — the models the agent is given, as tools of the same server */
+    private readonly ModelTools $models;
 
     /**
      * The tools with their schemas and hints.
@@ -82,6 +87,7 @@ final class NetworkTools {
             ['name' => 'ask', 'description' => 'Asks in a place: the agent there answers in the place, and the answer comes back as a task (task_get).', 'inputSchema' => $place, 'annotations' => $write],
             ['name' => 'events', 'description' => 'Events of your projects, streams and tasks after the cursor (0 — from the oldest kept). gap means some were lost.', 'inputSchema' => ['type' => 'object', 'properties' => ['cursor' => ['type' => 'integer', 'minimum' => 0], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'additionalProperties' => false], 'annotations' => $read],
             ['name' => 'peers', 'description' => 'The agents this Mercurius knows, if its owner lets you see them.', 'inputSchema' => $none, 'annotations' => $read],
+            ...ModelTools::list(),
         ];
     }
 
@@ -90,6 +96,9 @@ final class NetworkTools {
      * @return Result
      */
     public function call(string $name, array $args): array {
+        if (in_array($name, ModelTools::NAMES, true)) {
+            return $this->models->call($name, $args);
+        }
         try {
             return match ($name) {
                 'agent_card' => self::shown($this->link->card()),
