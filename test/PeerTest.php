@@ -140,6 +140,57 @@ final class PeerTest extends AsyncTestCase {
         self::assertSame(['ListPeers'], $asked);
         self::assertSame(['total' => 2, 'visible' => 1], $directory['counts'] ?? null);
     }
+
+    /** spec: brief/network.md#сообщения-агента-в-места — the places of a neighbour, a message and a question there */
+    public function testPlacesPostAndAskAreMethods(): void {
+        $neighbour = AgentIdentity::generate();
+        $asked = [];
+        $http = new RpcHttpFake($neighbour, static function (string $method, array $params) use (&$asked): array {
+            $asked[] = [$method, $params];
+            return match ($method) {
+                'ListPlaces' => ['places' => [['place' => '-100/7', 'title' => 'the topic', 'channel' => 'telegram', 'project' => null, 'via' => 'stream', 'ask' => true]]],
+                'PostMessage' => ['posted' => ['-100/7']],
+                default => ['task' => ['id' => 'task-1', 'status' => ['state' => 'TASK_STATE_WORKING']]],
+            };
+        });
+        $peer = new class ($neighbour->publicKey) implements PeerEndpoint {
+            public function __construct(private readonly string $key) {}
+
+            public function peerName(): string {
+                return 'neighbour';
+            }
+
+            public function peerUrl(): string {
+                return 'https://neighbour.example.com';
+            }
+
+            public function peerPublicKey(): string {
+                return $this->key;
+            }
+
+            public function peerCard(): ?array {
+                return null;
+            }
+
+            public function peerIdentity(): string {
+                return '';
+            }
+        };
+        $client = new A2aClient(new HttpClient($http, []), AgentIdentity::generate());
+
+        self::assertSame('-100/7', $client->places($peer, 'entrance')[0]['place'] ?? null);
+        self::assertSame(['posted' => ['-100/7']], $client->post($peer, 'entrance', 'm1', '-100/7', null, 'Готово'));
+        $task = $client->ask($peer, 'entrance', 'q1', null, 'Сайт', 'Кто тут?', 1, ['self']);
+
+        self::assertSame('task-1', A2aClient::taskId($task));
+        self::assertSame(['ListPlaces', 'PostMessage', 'AskMessage'], array_column($asked, 0));
+        self::assertSame(['place' => '-100/7', 'text' => 'Готово', 'messageId' => 'm1'], array_intersect_key($asked[1][1], ['place' => 1, 'text' => 1, 'messageId' => 1]));
+        self::assertArrayNotHasKey('project', $asked[1][1], 'a message names the place or the project');
+        self::assertSame(['project' => 'Сайт', 'messageId' => 'q1'], array_intersect_key($asked[2][1], ['project' => 1, 'messageId' => 1]));
+        $meta = $asked[2][1]['metadata'] ?? null;
+        self::assertIsArray($meta);
+        self::assertSame(['depth' => 1, 'path' => ['self']], $meta['mercurius'] ?? null);
+    }
 }
 
 /** Serves an agent card made for the nonce of the request. */

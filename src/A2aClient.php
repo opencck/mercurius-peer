@@ -298,13 +298,7 @@ final class A2aClient {
      * @return array<string, mixed>
      */
     public static function message(string $messageId, string $text, int $depth, array $path, array $files = [], array $refs = [], ?string $contextId = null, array $lead = []): array {
-        $parts = $text === '' ? [] : [['text' => $text, 'mediaType' => 'text/plain']];
-        foreach ($files as $file) {
-            $parts[] = ['raw' => base64_encode($file['bytes']), 'filename' => $file['name'], 'mediaType' => A2a::mediaType('', $file['name'])];
-        }
-        foreach ($refs as $ref) {
-            $parts[] = ['url' => A2a::SCHEME . $ref['id'], 'filename' => $ref['filename'], 'mediaType' => $ref['mediaType']];
-        }
+        $parts = [...($text === '' ? [] : [['text' => $text, 'mediaType' => 'text/plain']]), ...self::fileParts($files, $refs)];
         $message = ['role' => 'ROLE_USER', 'messageId' => $messageId, 'parts' => $parts];
         if ($contextId !== null && $contextId !== '') {
             // spec: brief/network.md#вызов-и-раздача-соседям — an answer to a question of the neighbour goes into the same context
@@ -314,6 +308,24 @@ final class A2aClient {
             'message' => $message,
             'metadata' => ['mercurius' => ['depth' => $depth, 'path' => $path] + $lead],
         ];
+    }
+
+    /**
+     * Files as parts of a message: bytes in the part, or a reference to a file uploaded ahead.
+     *
+     * @param list<array{name: string, bytes: string}> $files
+     * @param list<array{id: string, filename: string, mediaType: string}> $refs
+     * @return list<array<string, string>>
+     */
+    private static function fileParts(array $files, array $refs): array {
+        $parts = [];
+        foreach ($files as $file) {
+            $parts[] = ['raw' => base64_encode($file['bytes']), 'filename' => $file['name'], 'mediaType' => A2a::mediaType('', $file['name'])];
+        }
+        foreach ($refs as $ref) {
+            $parts[] = ['url' => A2a::SCHEME . $ref['id'], 'filename' => $ref['filename'], 'mediaType' => $ref['mediaType']];
+        }
+        return $parts;
     }
 
     /**
@@ -334,6 +346,77 @@ final class A2aClient {
      */
     public function peers(PeerEndpoint $peer, #[SensitiveParameter] string $token, ?Cancellation $cancellation = null): array {
         return $this->call($peer, $token, 'ListPeers', [], $cancellation);
+    }
+
+    /**
+     * The chats and topics of the neighbour this agent may write and ask in.
+     *
+     * spec: brief/network.md#сообщения-агента-в-места
+     *
+     * @return list<array<array-key, mixed>> place, title, channel, project, via, ask
+     */
+    public function places(PeerEndpoint $peer, #[SensitiveParameter] string $token, ?Cancellation $cancellation = null): array {
+        /** @var mixed $places */
+        $places = $this->call($peer, $token, 'ListPlaces', [], $cancellation)['places'] ?? [];
+        $found = [];
+        /** @var mixed $place */
+        foreach (is_array($places) ? $places : [] as $place) {
+            if (is_array($place)) {
+                $found[] = $place;
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Writes into a place of the neighbour, or into all places of one of its projects: people there read it under the
+     * name of this agent, nobody answers.
+     *
+     * spec: brief/network.md#сообщения-агента-в-места
+     *
+     * @param list<array{name: string, bytes: string}> $files
+     * @return array<array-key, mixed> the places it went to, under "posted"
+     */
+    public function post(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $messageId, ?string $place, ?string $project, string $text, array $files = [], ?Cancellation $cancellation = null): array {
+        return $this->call($peer, $token, 'PostMessage', $this->placed($peer, $token, $messageId, $place, $project, $text, $files, $cancellation), $cancellation);
+    }
+
+    /**
+     * Asks in a place of the neighbour: the agent there answers in the place, and the question is a task whose result
+     * is that answer.
+     *
+     * spec: brief/network.md#сообщения-агента-в-места
+     *
+     * @param list<string> $path
+     * @param list<array{name: string, bytes: string}> $files
+     * @return array<array-key, mixed> the task
+     */
+    public function ask(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $messageId, ?string $place, ?string $project, string $text, int $depth, array $path, array $files = [], ?Cancellation $cancellation = null): array {
+        $params = $this->placed($peer, $token, $messageId, $place, $project, $text, $files, $cancellation);
+        $params['metadata'] = ['mercurius' => ['depth' => $depth, 'path' => $path]];
+        return self::taskOf($this->call($peer, $token, 'AskMessage', $params, $cancellation));
+    }
+
+    /**
+     * The params of a message into a place: the place or the project, the text, and the files as parts — uploaded ahead
+     * as for SendMessage.
+     *
+     * @param list<array{name: string, bytes: string}> $files
+     * @return array<string, mixed>
+     */
+    private function placed(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $messageId, ?string $place, ?string $project, string $text, array $files, ?Cancellation $cancellation): array {
+        $refs = [];
+        if ($files !== [] && !($this->fileTransport === 'ws' && self::transport($peer) === 'ws')) {
+            $refs = $this->upload($peer, $token, $files, $cancellation);
+            $files = [];
+        }
+        $params = $place !== null && $place !== '' ? ['place' => $place] : ['project' => (string) $project];
+        $params += ['text' => $text, 'messageId' => $messageId];
+        $parts = self::fileParts($files, $refs);
+        if ($parts !== []) {
+            $params['files'] = $parts;
+        }
+        return $params;
     }
 
     /** @return array<array-key, mixed> the task */

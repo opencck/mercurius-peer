@@ -31,7 +31,7 @@ HTTP с подписью каждого запроса. Пакет — част�
 | Класс / каталог | Что делает |
 |-----------------|------------|
 | `src/AgentIdentity.php` | Ключ P-256: `fromPem`, `sign`, `verify`, `fingerprintOf` (`SHA256:` от DER). Данные подписей: запроса, ответа, карточки, обеих сторон рукопожатия; `audience` — адрес экземпляра в одном написании |
-| `src/A2aClient.php` | Карточка (`card`, `provenCard`), `send`, `get`, `cancel`, `upload`, `download`, `peers` (справочник сети соседа, метод `ListPeers`); транспорт — по карточке соседа (`ws` или `http`); ключ для соседа — из `IdentityKeys` |
+| `src/A2aClient.php` | Карточка (`card`, `provenCard`), `send`, `get`, `cancel`, `upload`, `download`, `peers` (справочник сети соседа, метод `ListPeers`), `places`, `post`, `ask` (места соседа, сообщение и вопрос в них — методы `ListPlaces`, `PostMessage`, `AskMessage`; файлы — частями, как у `send`); транспорт — по карточке соседа (`ws` или `http`); ключ для соседа — из `IdentityKeys` |
 | `src/A2aSocket.php` | Один WebSocket: рукопожатие версии 2 (`open` у ведущего, `accepted` у ведомого), чтение кадров в своём файбере, запросы по `id`, уведомления, ответы на запросы другой стороны |
 | `src/A2aChannel.php` | Интерфейс канала текстовых кадров: `send`, `receive`, `close`, `isClosed` |
 | `src/A2aLinks.php` | Живые соединения, исходящие и входящие; поиск по отпечатку или имени, закрытие |
