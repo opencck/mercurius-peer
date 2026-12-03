@@ -198,6 +198,38 @@ final class NetworkToolsTest extends TestCase {
         self::assertCount(1, $this->link->sends);
     }
 
+    /**
+     * spec: brief/network.md#инструменты-mcp-сети — clients of MCP drop a call after 60 seconds without an answer, so
+     *       the wait ends before that and the task is read later with task_get
+     */
+    public function testTheWaitEndsBeforeTheClientDropsTheCall(): void {
+        $paused = 0.0;
+        $tools = new NetworkTools(
+            $this->link,
+            $this->events,
+            static fn(string $path): array => ['name' => $path, 'bytes' => ''],
+            static fn(string $name, string $bytes): string => $name,
+            static function (float $seconds) use (&$paused): void {
+                $paused += $seconds;
+            },
+        );
+        $this->link->sent = ['id' => 'task-8', 'status' => ['state' => 'TASK_STATE_WORKING']];
+        $this->link->results['GetTask'] = ['id' => 'task-8', 'status' => ['state' => 'TASK_STATE_WORKING']];
+
+        $result = $tools->call('message_send', ['text' => 'Долгая задача', 'wait' => 600]);
+
+        self::assertLessThanOrEqual(50.0, $paused);
+        self::assertSame('TASK_STATE_WORKING', self::data($result)['state']);
+        self::assertStringContainsString('task_get', self::text($result), 'says how to read the rest');
+    }
+
+    public function testMessageSendSaysTheAgentPassesMessagesOn(): void {
+        $send = array_values(array_filter(NetworkTools::list(), static fn(array $tool): bool => $tool['name'] === 'message_send'))[0];
+
+        self::assertStringContainsString('owner', $send['description'], 'the client learns how to reach the owner');
+        self::assertStringContainsString('"wait":{"type":"integer","minimum":0,"maximum":' . NetworkTools::WAIT_MAX . '}', (string) json_encode($send['inputSchema']));
+    }
+
     public function testMessageSendWithoutWaitAnswersAtOnce(): void {
         $this->link->sent = ['id' => 'task-3', 'contextId' => 'ctx', 'status' => ['state' => 'TASK_STATE_WORKING']];
 

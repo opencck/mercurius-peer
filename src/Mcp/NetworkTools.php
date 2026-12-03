@@ -19,7 +19,8 @@ use Throwable;
  * @psalm-type Result = array{content: list<array<string, mixed>>, isError: bool, structuredContent?: array<array-key, mixed>}
  */
 final class NetworkTools {
-    public const WAIT_MAX = 600;
+    /** spec: brief/network.md#инструменты-mcp-сети — clients of MCP drop a call after 60 s without an answer */
+    public const WAIT_MAX = 50;
     private const POLL = 2.0;
     private const TEXT_MAX = 4000;
     /** the answer of a task the client reads; a longer one is cut */
@@ -67,7 +68,7 @@ final class NetworkTools {
         $write = ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true];
         return [
             ['name' => 'agent_card', 'description' => 'The card of the Mercurius agent: its name, what it can do, how to reach it.', 'inputSchema' => $none, 'annotations' => $read],
-            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds for the answer; else read it later with task_get. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
+            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds (at most ' . self::WAIT_MAX . ') for the answer; else, or while it still works, read it with task_get. The agent can pass a message or a file on to its owner or to a person: ask it to, and it writes with its own tools, as its owner allows. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
                 'text' => ['type' => 'string', 'maxLength' => 100_000],
                 'context' => ['type' => 'string', 'maxLength' => 100, 'description' => 'The contextId of an earlier task: the agent goes on in that conversation.'],
                 'files' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 4096], 'maxItems' => A2a::COUNT_MAX],
@@ -182,6 +183,9 @@ final class NetworkTools {
             $answer = mb_substr($answer, 0, self::ANSWER_MAX) . "\n[cut: the answer is longer than " . self::ANSWER_MAX . ' characters]';
         }
         $view = ['id' => A2aClient::taskId($task) ?? '', 'context' => A2aClient::contextOf($task), 'state' => A2aClient::state($task), 'answer' => $answer, 'files' => $files];
+        if (!in_array($view['state'], self::ENDED, true)) {
+            $view['next'] = 'The agent is still working: read the answer later with task_get';
+        }
         return self::shown($view);
     }
 
