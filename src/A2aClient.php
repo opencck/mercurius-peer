@@ -685,7 +685,10 @@ final class A2aClient {
             $file->close();
         }
         $url = rtrim($peer->peerUrl(), '/') . '/a2a/model-files';
-        [$request, $nonce] = $this->signedOfHash($peer, $token, 'POST', $url, hash_final($hash));
+        $sha256 = hash_final($hash);
+        [$request, $nonce] = $this->signedOfHash($peer, $token, 'POST', $url, $sha256);
+        // The hash named before the body: the receiver checks the signature before it reads a byte.
+        $request->setHeader('x-a2a-content-sha256', $sha256);
         $request->setBody(StreamedContent::fromFile($path, A2a::mediaType($mime, $name)));
         $request->setHeader('x-a2a-file-name', rawurlencode(A2a::fileName($name)));
         $request->setHeader('x-a2a-file-size', (string) $size);
