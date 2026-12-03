@@ -21,6 +21,17 @@ use Throwable;
 final class NetworkTools {
     /** spec: brief/network.md#инструменты-mcp-сети — clients of MCP drop a call after 60 s without an answer */
     public const WAIT_MAX = 50;
+
+    /**
+     * Where each tool writes and which to pick, for the instructions of a server of MCP.
+     *
+     * spec: brief/network.md#инструменты-mcp-сети
+     */
+    public const GUIDE = 'Where you write and when: '
+        . 'message_send — your private conversation with the agent: only you see it and its answer. Pick it for a task whose result is for you, or to have the agent pass something on to its owner or a person ("tell the owner: ..."). '
+        . 'post — a message into a place (a group, a topic, a channel, the chat of a project — see places; project instead of place writes to the places of that project): its people read it, nobody answers, the agent there does not start. Pick it to tell people something: news, a result, a note. '
+        . 'ask — a question into a place: its people see it, the agent there starts and answers in the same place, and the answer comes back to you (task_get). Pick it when the agent should answer or do the work in front of the people of that place or project. '
+        . 'So: answer only for you — message_send; tell people, no answer — post; an answer people see — ask.';
     private const POLL = 2.0;
     private const TEXT_MAX = 4000;
     /** the answer of a task the client reads; a longer one is cut */
@@ -68,7 +79,7 @@ final class NetworkTools {
         $write = ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true];
         return [
             ['name' => 'agent_card', 'description' => 'The card of the Mercurius agent: its name, what it can do, how to reach it.', 'inputSchema' => $none, 'annotations' => $read],
-            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds (at most ' . self::WAIT_MAX . ') for the answer; else, or while it still works, read it with task_get. The answer comes back only to you, not into a chat: for the people of a project or a chat to see the question and the answer, use ask. The agent can pass a message or a file on to its owner or to a person: ask it to, and it writes with its own tools, as its owner allows. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
+            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds (at most ' . self::WAIT_MAX . ') for the answer; else, or while it still works, read it with task_get. It is seen by only you, not by a chat: for the people of a project or a chat to see the work, use ask; to just tell them something, post. The agent can pass a message or a file on to its owner or to a person: ask it to, and it writes with its own tools, as its owner allows. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
                 'text' => ['type' => 'string', 'maxLength' => 100_000],
                 'context' => ['type' => 'string', 'maxLength' => 100, 'description' => 'The contextId of an earlier task: the agent goes on in that conversation.'],
                 'files' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 4096], 'maxItems' => A2a::COUNT_MAX],
@@ -83,9 +94,9 @@ final class NetworkTools {
             ['name' => 'streams', 'description' => 'The streams of places (chats and topics) the owner gave you: what is said there comes as events.', 'inputSchema' => $none, 'annotations' => $read],
             ['name' => 'stream_subscribe', 'description' => 'Starts the events of a stream of a place.', 'inputSchema' => $stream, 'annotations' => $write],
             ['name' => 'stream_unsubscribe', 'description' => 'Stops the events of a stream of a place.', 'inputSchema' => $stream, 'annotations' => $write],
-            ['name' => 'places', 'description' => 'The chats and topics you may write in (post) and ask in (ask).', 'inputSchema' => $none, 'annotations' => $read],
-            ['name' => 'post', 'description' => 'Writes into a place or into the places of a project under your name; people there read it, nobody answers.', 'inputSchema' => $place, 'annotations' => $write],
-            ['name' => 'ask', 'description' => 'Asks in a place: the question and the answer of the agent are seen there by its people, and the answer comes back to you as a task (task_get). With project — in the place of that project.', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'places', 'description' => 'The chats, topics and channels you may write in (post, no answer) and ask in (ask, the agent answers there); your private conversation with the agent is message_send.', 'inputSchema' => $none, 'annotations' => $read],
+            ['name' => 'post', 'description' => 'Writes into a place or into the places of a project under your name: people there read it, nobody answers and the agent there does not start. To get an answer there, use ask.', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'ask', 'description' => 'Asks in a place: its people see the question, the agent starts and answers there, and the answer comes back to you as a task (task_get). With project — in the place of that project.', 'inputSchema' => $place, 'annotations' => $write],
             ['name' => 'events', 'description' => 'Events of your projects, streams and tasks after the cursor (0 — from the oldest kept). gap means some were lost.', 'inputSchema' => ['type' => 'object', 'properties' => ['cursor' => ['type' => 'integer', 'minimum' => 0], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'additionalProperties' => false], 'annotations' => $read],
             ['name' => 'peers', 'description' => 'The agents this Mercurius knows, if its owner lets you see them.', 'inputSchema' => $none, 'annotations' => $read],
             ...ModelTools::list(),

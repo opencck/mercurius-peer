@@ -231,6 +231,20 @@ final class NetworkToolsTest extends TestCase {
         self::assertStringContainsString('"wait":{"type":"integer","minimum":0,"maximum":' . NetworkTools::WAIT_MAX . '}', (string) json_encode($send['inputSchema']));
     }
 
+    /**
+     * spec: brief/network.md#инструменты-mcp-сети — the client knows where each tool writes and which to pick: its private
+     *       conversation (message_send), a place without an answer (post), a place with the agent answering there (ask)
+     */
+    public function testTheGuideSaysWhereEachToolWritesAndWhenToPickIt(): void {
+        foreach (['message_send', 'post', 'ask', 'places', 'project', 'owner'] as $word) {
+            self::assertStringContainsString($word, NetworkTools::GUIDE);
+        }
+        $about = array_column(NetworkTools::list(), 'description', 'name');
+        self::assertStringContainsString('only you', $about['message_send']);
+        self::assertStringContainsString('nobody answers', $about['post']);
+        self::assertStringContainsString('answers there', $about['ask']);
+    }
+
     public function testMessageSendWithoutWaitAnswersAtOnce(): void {
         $this->link->sent = ['id' => 'task-3', 'contextId' => 'ctx', 'status' => ['state' => 'TASK_STATE_WORKING']];
 
