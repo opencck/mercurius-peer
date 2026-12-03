@@ -55,6 +55,8 @@ final class A2aClient {
         private readonly string $self = '',
         /** http — files go ahead by POST /a2a/files; ws — as bytes in the message over a WebSocket */
         public readonly string $fileTransport = 'http',
+        /** the name to introduce itself with, when it is not the first label of $self (a client of MCP has no address) */
+        private readonly string $name = '',
     ) {}
 
     /**
@@ -65,7 +67,20 @@ final class A2aClient {
      * @return array{name?: string, url?: string}
      */
     public function about(): array {
-        return $this->self === '' || !str_starts_with($this->self, 'http') ? [] : ['name' => self::nameOfUrl($this->self), 'url' => $this->self];
+        $about = $this->self === '' || !str_starts_with($this->self, 'http') ? [] : ['name' => self::nameOfUrl($this->self), 'url' => $this->self];
+        return $this->name === '' ? $about : ['name' => $this->name] + $about;
+    }
+
+    /**
+     * Any method of A2A at the neighbour, over its transport; a refusal is a RuntimeException with the reason.
+     *
+     * spec: brief/network.md#инструменты-mcp-сети — the tools of a client of MCP are methods of A2A
+     *
+     * @param array<string, mixed> $params
+     * @return array<array-key, mixed>
+     */
+    public function rpc(PeerEndpoint $peer, #[SensitiveParameter] string $token, string $method, array $params, ?Cancellation $cancellation = null): array {
+        return $this->call($peer, $token, $method, $params, $cancellation);
     }
 
     /** The first label of the host of an address: what an instance calls itself to a neighbour. */

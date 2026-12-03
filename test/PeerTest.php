@@ -190,6 +190,20 @@ final class PeerTest extends AsyncTestCase {
         $meta = $asked[2][1]['metadata'] ?? null;
         self::assertIsArray($meta);
         self::assertSame(['depth' => 1, 'path' => ['self']], $meta['mercurius'] ?? null);
+
+        // spec: brief/network.md#инструменты-mcp-сети — any method of the network for a client of MCP
+        self::assertSame(['posted' => ['-100/7']], $client->rpc($peer, 'entrance', 'PostMessage', ['place' => '-100/7']));
+    }
+
+    /** spec: brief/network.md#мост-mcpa2a — a client without an address of its own introduces itself by the name it was given */
+    public function testAboutNamesTheGivenName(): void {
+        $me = AgentIdentity::generate();
+        $http = new HttpClient(new RpcHttpFake($me, static fn(): array => []), []);
+
+        self::assertSame([], (new A2aClient($http, $me))->about());
+        self::assertSame(['name' => 'agent', 'url' => 'https://agent.example.com'], (new A2aClient($http, $me, self: 'https://agent.example.com'))->about());
+        self::assertSame(['name' => 'claude-code'], (new A2aClient($http, $me, name: 'claude-code'))->about());
+        self::assertSame(['name' => 'claude-code', 'url' => 'https://agent.example.com'], (new A2aClient($http, $me, self: 'https://agent.example.com', name: 'claude-code'))->about());
     }
 }
 
