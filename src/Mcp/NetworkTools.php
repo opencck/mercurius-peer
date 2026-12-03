@@ -1,0 +1,249 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mercurius\Peer\Mcp;
+
+use Closure;
+use Mercurius\Peer\A2a;
+use Mercurius\Peer\A2aClient;
+use RuntimeException;
+use Throwable;
+
+/**
+ * The tools of the network of agents for a client of MCP: each is a method of A2A that Mercurius answers with the
+ * rights of the agent's role. What comes from the network is data in a frame; a refusal is a value, never thrown.
+ *
+ * spec: brief/network.md#инструменты-mcp-сети
+ *
+ * @psalm-type Result = array{content: list<array{type: string, text: string}>, isError: bool, structuredContent?: array<array-key, mixed>}
+ */
+final class NetworkTools {
+    public const WAIT_MAX = 600;
+    private const POLL = 2.0;
+    private const TEXT_MAX = 4000;
+    private const EVENTS_LIMIT = 50;
+    private const SOURCE = 'mercurius';
+    private const JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE;
+    private const ENDED = ['TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'];
+
+    /**
+     * @param Closure(string): array{name: string, bytes: string} $readFile a file of the client by its path; throws RuntimeException
+     * @param Closure(string, string): string $saveFile keeps a file of an answer, returns its path
+     * @param Closure(float): void $pause waits between looks at a task
+     */
+    public function __construct(
+        private readonly Link $link,
+        private readonly EventBuffer $events,
+        private readonly Closure $readFile,
+        private readonly Closure $saveFile,
+        private readonly Closure $pause,
+    ) {}
+
+    /**
+     * The tools with their schemas and hints.
+     *
+     * @return list<array{name: string, description: string, inputSchema: array<string, mixed>, annotations: array<string, bool>}>
+     */
+    public static function list(): array {
+        $none = ['type' => 'object', 'properties' => new \stdClass(), 'additionalProperties' => false];
+        $task = ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'maxLength' => 100]], 'required' => ['id'], 'additionalProperties' => false];
+        $project = ['type' => ['string', 'integer'], 'description' => 'The name or number of the project (projects).'];
+        $stream = ['type' => 'object', 'properties' => ['stream' => ['type' => 'integer', 'description' => 'The number of the stream (streams).']], 'required' => ['stream'], 'additionalProperties' => false];
+        $place = ['type' => 'object', 'properties' => [
+            'place' => ['type' => 'string', 'maxLength' => 100, 'description' => 'A place from places, like -100500/7. Either place or project.'],
+            'project' => $project,
+            'text' => ['type' => 'string', 'maxLength' => self::TEXT_MAX],
+            'message_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'The same number again is the same message, not a second one.'],
+        ], 'required' => ['text'], 'additionalProperties' => false];
+        $read = ['readOnlyHint' => true, 'openWorldHint' => true];
+        $write = ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true];
+        return [
+            ['name' => 'agent_card', 'description' => 'The card of the Mercurius agent: its name, what it can do, how to reach it.', 'inputSchema' => $none, 'annotations' => $read],
+            ['name' => 'message_send', 'description' => 'A message to the agent in your private conversation with it: it becomes a task. With wait, waits up to that many seconds for the answer; else read it later with task_get. Files are paths on this computer, up to 20 MB each.', 'inputSchema' => ['type' => 'object', 'properties' => [
+                'text' => ['type' => 'string', 'maxLength' => 100_000],
+                'context' => ['type' => 'string', 'maxLength' => 100, 'description' => 'The contextId of an earlier task: the agent goes on in that conversation.'],
+                'files' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 4096], 'maxItems' => A2a::COUNT_MAX],
+                'wait' => ['type' => 'integer', 'minimum' => 0, 'maximum' => self::WAIT_MAX],
+            ], 'required' => ['text'], 'additionalProperties' => false], 'annotations' => $write],
+            ['name' => 'task_get', 'description' => 'A task given to the agent: its state and answer.', 'inputSchema' => $task, 'annotations' => $read],
+            ['name' => 'task_cancel', 'description' => 'Stops a task given to the agent.', 'inputSchema' => $task, 'annotations' => ['readOnlyHint' => false, 'destructiveHint' => true, 'openWorldHint' => true]],
+            ['name' => 'file_get', 'description' => 'Saves the files of the answer of a task on this computer and returns their paths.', 'inputSchema' => ['type' => 'object', 'properties' => ['task' => ['type' => 'string', 'maxLength' => 100]], 'required' => ['task'], 'additionalProperties' => false], 'annotations' => ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true]],
+            ['name' => 'projects', 'description' => 'The projects the owner of Mercurius gave you, with your access and subscriptions.', 'inputSchema' => $none, 'annotations' => $read],
+            ['name' => 'project_subscribe', 'description' => 'Subscribes to the events of a project; with work, it becomes your working project: your messages go there.', 'inputSchema' => ['type' => 'object', 'properties' => ['project' => $project, 'work' => ['type' => 'boolean']], 'required' => ['project'], 'additionalProperties' => false], 'annotations' => $write],
+            ['name' => 'project_unsubscribe', 'description' => 'Leaves the events of a project.', 'inputSchema' => ['type' => 'object', 'properties' => ['project' => $project], 'required' => ['project'], 'additionalProperties' => false], 'annotations' => $write],
+            ['name' => 'streams', 'description' => 'The streams of places (chats and topics) the owner gave you: what is said there comes as events.', 'inputSchema' => $none, 'annotations' => $read],
+            ['name' => 'stream_subscribe', 'description' => 'Starts the events of a stream of a place.', 'inputSchema' => $stream, 'annotations' => $write],
+            ['name' => 'stream_unsubscribe', 'description' => 'Stops the events of a stream of a place.', 'inputSchema' => $stream, 'annotations' => $write],
+            ['name' => 'places', 'description' => 'The chats and topics you may write in (post) and ask in (ask).', 'inputSchema' => $none, 'annotations' => $read],
+            ['name' => 'post', 'description' => 'Writes into a place or into the places of a project under your name; people there read it, nobody answers.', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'ask', 'description' => 'Asks in a place: the agent there answers in the place, and the answer comes back as a task (task_get).', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'events', 'description' => 'Events of your projects, streams and tasks after the cursor (0 — from the oldest kept). gap means some were lost.', 'inputSchema' => ['type' => 'object', 'properties' => ['cursor' => ['type' => 'integer', 'minimum' => 0], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'additionalProperties' => false], 'annotations' => $read],
+            ['name' => 'peers', 'description' => 'The agents this Mercurius knows, if its owner lets you see them.', 'inputSchema' => $none, 'annotations' => $read],
+        ];
+    }
+
+    /**
+     * @param array<array-key, mixed> $args
+     * @return Result
+     */
+    public function call(string $name, array $args): array {
+        try {
+            return match ($name) {
+                'agent_card' => self::shown($this->link->card()),
+                'message_send' => $this->send($args),
+                'task_get' => self::task($this->link->request('GetTask', ['id' => self::need($args, 'id')])),
+                'task_cancel' => self::task($this->link->request('CancelTask', ['id' => self::need($args, 'id')])),
+                'file_get' => $this->files(self::need($args, 'task')),
+                'projects' => self::shown($this->link->request('ListProjects', [])),
+                'project_subscribe' => self::shown($this->link->request('SubscribeProject', ['project' => self::project($args)] + (($args['work'] ?? false) === true ? ['work' => true] : []))),
+                'project_unsubscribe' => self::shown($this->link->request('UnsubscribeProject', ['project' => self::project($args)])),
+                'streams' => self::shown($this->link->request('ListStreams', [])),
+                'stream_subscribe' => self::shown($this->link->request('SubscribeStream', ['stream' => self::stream($args)])),
+                'stream_unsubscribe' => self::shown($this->link->request('UnsubscribeStream', ['stream' => self::stream($args)])),
+                'places' => self::shown($this->link->request('ListPlaces', [])),
+                'post' => self::shown($this->link->request('PostMessage', self::placed($args))),
+                'ask' => self::task(A2aClient::taskOf($this->link->request('AskMessage', self::placed($args)))),
+                'events' => self::shown($this->events->after(self::integer($args, 'cursor') ?? 0, min(100, max(1, self::integer($args, 'limit') ?? self::EVENTS_LIMIT)))),
+                'peers' => self::shown($this->link->request('ListPeers', [])),
+                default => self::refused('Unknown tool: ' . mb_substr($name, 0, 64)),
+            };
+        } catch (RuntimeException $e) {
+            return self::refused($e->getMessage());
+        } catch (Throwable $e) {
+            return self::refused('The call failed: ' . (new \ReflectionClass($e))->getShortName());
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $args
+     * @return Result
+     */
+    private function send(array $args): array {
+        $text = self::need($args, 'text');
+        /** @var mixed $paths */
+        $paths = $args['files'] ?? [];
+        $files = [];
+        /** @var mixed $path */
+        foreach (is_array($paths) ? array_slice($paths, 0, A2a::COUNT_MAX) : [] as $path) {
+            if (is_string($path) && $path !== '') {
+                $files[] = ($this->readFile)($path);
+            }
+        }
+        $context = self::string($args, 'context');
+        $task = A2aClient::taskOf($this->link->send($text, $files, $context === '' ? null : $context));
+        $wait = min(self::WAIT_MAX, max(0, self::integer($args, 'wait') ?? 0));
+        $id = A2aClient::taskId($task);
+        for ($spent = 0.0; $id !== null && $spent < $wait && !in_array(A2aClient::state($task), self::ENDED, true); $spent += self::POLL) {
+            ($this->pause)(self::POLL);
+            $task = A2aClient::taskOf($this->link->request('GetTask', ['id' => $id]));
+        }
+        return self::task($task);
+    }
+
+    /** @return Result */
+    private function files(string $taskId): array {
+        $task = A2aClient::taskOf($this->link->request('GetTask', ['id' => $taskId]));
+        $paths = [];
+        foreach (A2aClient::answerFiles($task) as $file) {
+            $decoded = $file['raw'] !== '' ? base64_decode($file['raw'], true) : $this->link->download($file['id'], $file['name'])['bytes'];
+            $bytes = $decoded !== false ? $decoded : throw new RuntimeException('A file of the answer is broken: ' . $file['name']);
+            $paths[] = ($this->saveFile)($file['name'], $bytes);
+        }
+        return self::answer($paths === [] ? 'The answer of this task has no files' : implode("\n", $paths), false, ['files' => $paths]);
+    }
+
+    /**
+     * What a client needs of a task: its number, conversation, state and answer; the answer is outside text.
+     *
+     * @param array<array-key, mixed> $task
+     * @return Result
+     */
+    private static function task(array $task): array {
+        $files = array_map(static fn(array $f): string => $f['name'], A2aClient::answerFiles($task));
+        $view = ['id' => A2aClient::taskId($task) ?? '', 'context' => A2aClient::contextOf($task), 'state' => A2aClient::state($task), 'answer' => A2aClient::answer($task), 'files' => $files];
+        return self::shown($view);
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     * @return Result
+     */
+    private static function shown(array $data): array {
+        return self::answer(Frame::wrap(self::SOURCE, (string) json_encode($data, self::JSON)), false, $data);
+    }
+
+    /** @return Result */
+    private static function refused(string $why): array {
+        return self::answer($why, true);
+    }
+
+    /**
+     * @param array<array-key, mixed>|null $structured
+     * @return Result
+     */
+    private static function answer(string $text, bool $error, ?array $structured = null): array {
+        $result = ['content' => [['type' => 'text', 'text' => $text]], 'isError' => $error];
+        return $structured === null ? $result : $result + ['structuredContent' => $structured];
+    }
+
+    /**
+     * place or project, text and the number of the message.
+     *
+     * @param array<array-key, mixed> $args
+     * @return array<string, mixed>
+     */
+    private static function placed(array $args): array {
+        $place = self::string($args, 'place');
+        /** @var mixed $project */
+        $project = $args['project'] ?? null;
+        $hasProject = (is_string($project) && $project !== '') || is_int($project);
+        if (($place === '') === !$hasProject) {
+            throw new RuntimeException('Name either a place (places) or a project (projects)');
+        }
+        $text = self::need($args, 'text');
+        if (mb_strlen($text) > self::TEXT_MAX) {
+            throw new RuntimeException('The text is longer than ' . self::TEXT_MAX . ' characters');
+        }
+        $messageId = self::string($args, 'message_id');
+        return ($place !== '' ? ['place' => $place] : ['project' => $project]) + ['text' => $text, 'messageId' => $messageId !== '' ? $messageId : 'mcp-' . bin2hex(random_bytes(8))];
+    }
+
+    /** @param array<array-key, mixed> $args */
+    private static function project(array $args): string|int {
+        /** @var mixed $project */
+        $project = $args['project'] ?? null;
+        if (is_int($project)) {
+            return $project;
+        }
+        if (is_string($project) && $project !== '') {
+            return $project;
+        }
+        throw new RuntimeException('Name the project (projects)');
+    }
+
+    /** @param array<array-key, mixed> $args */
+    private static function stream(array $args): int {
+        return self::integer($args, 'stream') ?? throw new RuntimeException('Name the stream by its number (streams)');
+    }
+
+    /** @param array<array-key, mixed> $args */
+    private static function need(array $args, string $key): string {
+        $value = trim(self::string($args, $key));
+        return $value !== '' ? $value : throw new RuntimeException('The argument ' . $key . ' is needed');
+    }
+
+    /** @param array<array-key, mixed> $args */
+    private static function string(array $args, string $key): string {
+        /** @var mixed $value */
+        $value = $args[$key] ?? null;
+        return is_string($value) ? $value : '';
+    }
+
+    /** @param array<array-key, mixed> $args */
+    private static function integer(array $args, string $key): ?int {
+        /** @var mixed $value */
+        $value = $args[$key] ?? null;
+        return is_int($value) ? $value : null;
+    }
+}
