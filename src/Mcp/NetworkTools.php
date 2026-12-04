@@ -45,6 +45,7 @@ final class NetworkTools {
      * @param Closure(string): array{name: string, bytes: string} $readFile a file of the client by its path; throws RuntimeException
      * @param Closure(string, string): string $saveFile keeps a file of an answer, returns its path
      * @param Closure(float): void $pause waits between looks at a task
+     * @param bool $keepsFiles the client has files here: a file of a place is kept and its path given
      */
     public function __construct(
         private readonly Link $link,
@@ -52,6 +53,7 @@ final class NetworkTools {
         private readonly Closure $readFile,
         private readonly Closure $saveFile,
         private readonly Closure $pause,
+        private readonly bool $keepsFiles = true,
     ) {
         $this->models = new ModelTools($link, $saveFile);
     }
@@ -97,6 +99,18 @@ final class NetworkTools {
             ['name' => 'places', 'description' => 'The chats, topics and channels you may write in (post, no answer) and ask in (ask, the agent answers there); your private conversation with the agent is message_send.', 'inputSchema' => $none, 'annotations' => $read],
             ['name' => 'post', 'description' => 'Writes into a place or into the places of a project under your name: people there read it, nobody answers and the agent there does not start. To get an answer there, use ask.', 'inputSchema' => $place, 'annotations' => $write],
             ['name' => 'ask', 'description' => 'Asks in a place: its people see the question, the agent starts and answers there, and the answer comes back to you as a task (task_get). With project — in the place of that project.', 'inputSchema' => $place, 'annotations' => $write],
+            ['name' => 'place_read', 'description' => 'Reads what was said in a place (places): people, the agent and other agents, oldest first, with numbered files. Name a period with since and until (ISO 8601, like 2026-12-01T00:00:00Z); before is the id of a message to page back from (the before of an answer). To see a file, use place_file.', 'inputSchema' => ['type' => 'object', 'properties' => [
+                'place' => ['type' => 'string', 'maxLength' => 100, 'description' => 'A place from places, like -100500/7.'],
+                'since' => ['type' => 'string', 'maxLength' => 40],
+                'until' => ['type' => 'string', 'maxLength' => 40],
+                'before' => ['type' => 'integer', 'minimum' => 1],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
+            ], 'required' => ['place'], 'additionalProperties' => false], 'annotations' => $read],
+            ['name' => 'place_file', 'description' => 'A file of a message of a place (place_read gives entry and file numbers): a picture you can see, a short sound, and a download link for 30 minutes for anything else (video, documents).', 'inputSchema' => ['type' => 'object', 'properties' => [
+                'place' => ['type' => 'string', 'maxLength' => 100],
+                'entry' => ['type' => 'integer', 'minimum' => 1, 'description' => 'The id of the message in place_read.'],
+                'file' => ['type' => 'integer', 'minimum' => 0, 'description' => 'The no of the file in that message; 0 — the first.'],
+            ], 'required' => ['place', 'entry'], 'additionalProperties' => false], 'annotations' => $write],
             ['name' => 'events', 'description' => 'Events of your projects, streams and tasks after the cursor (0 — from the oldest kept). gap means some were lost.', 'inputSchema' => ['type' => 'object', 'properties' => ['cursor' => ['type' => 'integer', 'minimum' => 0], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'additionalProperties' => false], 'annotations' => $read],
             ['name' => 'peers', 'description' => 'The agents this Mercurius knows, if its owner lets you see them.', 'inputSchema' => $none, 'annotations' => $read],
             ...ModelTools::list(),
@@ -127,6 +141,8 @@ final class NetworkTools {
                 'places' => self::shown($this->link->request('ListPlaces', [])),
                 'post' => self::shown($this->link->request('PostMessage', self::placed($args))),
                 'ask' => self::task(A2aClient::taskOf($this->link->request('AskMessage', self::placed($args)))),
+                'place_read' => self::shown($this->link->request('ReadPlace', self::period($args))),
+                'place_file' => $this->placeFile($args),
                 'events' => self::shown($this->events->after(self::integer($args, 'cursor') ?? 0, min(100, max(1, self::integer($args, 'limit') ?? self::EVENTS_LIMIT)))),
                 'peers' => self::shown($this->link->request('ListPeers', [])),
                 default => self::refused('Unknown tool: ' . mb_substr($name, 0, 64)),
@@ -179,6 +195,72 @@ final class NetworkTools {
             $paths[] = ($this->saveFile)($file['name'], $bytes);
         }
         return self::answer($paths === [] ? 'The answer of this task has no files' : implode("\n", $paths), false, ['files' => $paths]);
+    }
+
+    /**
+     * A file of a place in the shapes clients pass to their models: the facts and the link as text, a picture as an
+     * image block, a short sound as an audio block, the link once more as resource_link. The bytes are never text.
+     *
+     * spec: brief/network.md#чтение-мест-агентами
+     *
+     * @param array<array-key, mixed> $args
+     * @return Result
+     */
+    private function placeFile(array $args): array {
+        $entry = self::integer($args, 'entry') ?? throw new RuntimeException('Name the message by its id (place_read)');
+        $file = $this->link->request('GetPlaceFile', ['place' => self::need($args, 'place'), 'entry' => $entry, 'file' => self::integer($args, 'file') ?? 0]);
+        $name = self::text($file, 'filename');
+        $mediaType = self::text($file, 'mediaType');
+        $view = ['filename' => $name, 'mediaType' => $mediaType, 'size' => is_int($file['size'] ?? null) ? $file['size'] : null];
+        $raw = self::text($file, 'raw');
+        if ($this->keepsFiles && $raw !== '') {
+            $bytes = base64_decode($raw, true);
+            $view['saved'] = ($this->saveFile)($name !== '' ? $name : 'file', $bytes !== false ? $bytes : throw new RuntimeException('The file is broken: ' . $name));
+        }
+        $link = self::text($file, 'link');
+        if ($link !== '') {
+            $view['link'] = $link;
+            $view['expires'] = self::text($file, 'expires');
+        }
+        $content = [['type' => 'text', 'text' => Frame::wrap(self::SOURCE, (string) json_encode($view, self::JSON))]];
+        if (self::text($file, 'preview') !== '') {
+            $content[] = ['type' => 'image', 'data' => self::text($file, 'preview'), 'mimeType' => 'image/jpeg'];
+        }
+        if (self::text($file, 'audio') !== '') {
+            $content[] = ['type' => 'audio', 'data' => self::text($file, 'audio'), 'mimeType' => $mediaType];
+        }
+        if ($link !== '') {
+            $content[] = ['type' => 'resource_link', 'uri' => $link, 'name' => $name, 'mimeType' => $mediaType];
+        }
+        return ['content' => $content, 'isError' => false];
+    }
+
+    /**
+     * place and the period of place_read.
+     *
+     * @param array<array-key, mixed> $args
+     * @return array<string, mixed>
+     */
+    private static function period(array $args): array {
+        $period = ['place' => self::need($args, 'place')];
+        foreach (['since', 'until'] as $key) {
+            if (self::string($args, $key) !== '') {
+                $period[$key] = self::string($args, $key);
+            }
+        }
+        foreach (['before', 'limit'] as $key) {
+            if (self::integer($args, $key) !== null) {
+                $period[$key] = self::integer($args, $key);
+            }
+        }
+        return $period;
+    }
+
+    /** @param array<array-key, mixed> $data */
+    private static function text(array $data, string $key): string {
+        /** @var mixed $value */
+        $value = $data[$key] ?? null;
+        return is_string($value) ? $value : '';
     }
 
     /**

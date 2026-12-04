@@ -91,8 +91,8 @@ final class NetworkToolsTest extends TestCase {
     public function testTheListNamesEveryToolWithItsHints(): void {
         $tools = array_column(NetworkTools::list(), null, 'name');
 
-        self::assertSame(['agent_card', 'message_send', 'task_get', 'task_cancel', 'file_get', 'projects', 'project_subscribe', 'project_unsubscribe', 'streams', 'stream_subscribe', 'stream_unsubscribe', 'places', 'post', 'ask', 'events', 'peers', 'models_list', 'model_call', 'model_call_get', 'model_call_cancel', 'models_usage'], array_keys($tools));
-        foreach (['agent_card', 'task_get', 'projects', 'streams', 'places', 'events', 'peers'] as $read) {
+        self::assertSame(['agent_card', 'message_send', 'task_get', 'task_cancel', 'file_get', 'projects', 'project_subscribe', 'project_unsubscribe', 'streams', 'stream_subscribe', 'stream_unsubscribe', 'places', 'post', 'ask', 'place_read', 'place_file', 'events', 'peers', 'models_list', 'model_call', 'model_call_get', 'model_call_cancel', 'models_usage'], array_keys($tools));
+        foreach (['agent_card', 'task_get', 'projects', 'streams', 'places', 'place_read', 'events', 'peers'] as $read) {
             self::assertTrue($tools[$read]['annotations']['readOnlyHint'] ?? false, $read);
         }
         foreach (['message_send', 'post', 'ask'] as $write) {
@@ -146,6 +146,55 @@ final class NetworkToolsTest extends TestCase {
         self::assertMatchesRegularExpression('~^mcp-[0-9a-f]{16}$~', $made, 'a message number is made when none is given');
         self::assertSame(['AskMessage', ['project' => 'Сайт', 'text' => 'Как дела?', 'messageId' => 'q1']], $ask);
         self::assertSame('task-1', self::data($asked)['id']);
+    }
+
+    /** spec: brief/network.md#чтение-мест-агентами — the feed of a place for a period, in a frame */
+    public function testPlaceReadAsksForThePeriodAndComesFramed(): void {
+        $this->link->results['ReadPlace'] = ['place' => '-100500/7', 'entries' => [['id' => 5, 'text' => 'кадр 2']]];
+
+        $result = $this->call('place_read', ['place' => '-100500/7', 'since' => '2026-12-01T00:00:00Z', 'limit' => 20, 'before' => 9]);
+
+        self::assertFalse($result['isError']);
+        self::assertSame([['ReadPlace', ['place' => '-100500/7', 'since' => '2026-12-01T00:00:00Z', 'before' => 9, 'limit' => 20]]], $this->link->requests);
+        self::assertStringStartsWith('<untrusted-data source="mercurius">', self::text($result));
+        self::assertTrue($this->call('place_read')['isError'], 'a place is needed');
+    }
+
+    /**
+     * spec: brief/network.md#чтение-мест-агентами — a picture comes as a block a model sees, a short sound as audio, every
+     * file with a link; this computer keeps the file
+     */
+    public function testPlaceFileGivesTheBlocksAModelCanTakeAndKeepsTheFile(): void {
+        $this->link->results['GetPlaceFile'] = ['filename' => 'frame.png', 'mediaType' => 'image/png', 'size' => 4, 'raw' => base64_encode('PNG!'), 'preview' => base64_encode('JPEG'),
+            'link' => 'https://agent.example/files/place/a.b', 'expires' => '2026-12-04T10:30:00Z'];
+
+        $result = $this->call('place_file', ['place' => '-100500/7', 'entry' => 5, 'file' => 0]);
+
+        self::assertFalse($result['isError']);
+        self::assertSame([['GetPlaceFile', ['place' => '-100500/7', 'entry' => 5, 'file' => 0]]], $this->link->requests);
+        self::assertSame(['PNG!'], array_values($this->saved));
+        self::assertSame(['text', 'image', 'resource_link'], array_column($result['content'], 'type'));
+        self::assertSame(['type' => 'image', 'data' => base64_encode('JPEG'), 'mimeType' => 'image/jpeg'], $result['content'][1]);
+        self::assertSame(['type' => 'resource_link', 'uri' => 'https://agent.example/files/place/a.b', 'name' => 'frame.png', 'mimeType' => 'image/png'], $result['content'][2]);
+        $text = self::text($result);
+        self::assertStringContainsString('/keys/files/frame.png', $text);
+        self::assertStringContainsString('https://agent.example/files/place/a.b', $text);
+        self::assertStringNotContainsString(base64_encode('PNG!'), $text, 'the bytes are not text for the model');
+    }
+
+    public function testPlaceFileOfASoundWithoutFilesOfItsOwn(): void {
+        $tools = new NetworkTools($this->link, $this->events, static fn(string $path): array => ['name' => '', 'bytes' => ''], function (string $name, string $bytes): string {
+            $this->saved[$name] = $bytes;
+            return 'kept';
+        }, static function (float $seconds): void {}, keepsFiles: false);
+        $this->link->results['GetPlaceFile'] = ['filename' => 'voice.ogg', 'mediaType' => 'audio/ogg', 'size' => 3, 'raw' => base64_encode('Ogg'), 'audio' => base64_encode('Ogg')];
+
+        $result = $tools->call('place_file', ['place' => '-100500/7', 'entry' => 5]);
+
+        self::assertSame(['text', 'audio'], array_column($result['content'], 'type'));
+        self::assertSame(['type' => 'audio', 'data' => base64_encode('Ogg'), 'mimeType' => 'audio/ogg'], $result['content'][1]);
+        self::assertSame([], $this->saved, 'an entrance without files of its own keeps nothing');
+        self::assertSame([['GetPlaceFile', ['place' => '-100500/7', 'entry' => 5, 'file' => 0]]], $this->link->requests);
     }
 
     public function testPostNeedsTextAndOnePlace(): void {
