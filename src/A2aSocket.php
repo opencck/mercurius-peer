@@ -57,7 +57,7 @@ final class A2aSocket {
      * @param (\Closure(array<array-key, mixed>, self): array<string, mixed>)|null $serve answers a request of the other
      *        side; it gets this connection too, to send notices of a call and to stop it when the connection closes
      */
-    private function __construct(private readonly A2aChannel $channel, private readonly ?\Closure $serve = null) {
+    private function __construct(private readonly A2aTransport $transport, private readonly ?\Closure $serve = null) {
         $this->gone = new \Amp\DeferredCancellation();
         $this->lastUsed = microtime(true);
         $this->reading = async($this->read(...));
@@ -69,8 +69,8 @@ final class A2aSocket {
      *
      * @param \Closure(array<array-key, mixed>, self): array<string, mixed> $serve
      */
-    public static function accepted(A2aChannel $channel, \Closure $serve): self {
-        return new self($channel, $serve);
+    public static function accepted(A2aTransport $transport, \Closure $serve): self {
+        return new self($transport, $serve);
     }
 
     /** Waits until the connection closes. */
@@ -86,12 +86,12 @@ final class A2aSocket {
      *        relayed by another instance does not hold at either end
      * @throws RuntimeException the neighbour refused, or it is not who its pinned key says
      */
-    public static function open(A2aChannel $channel, AgentIdentity $me, string $peerKey, float $timeout = 10.0, ?\Closure $serve = null, array $about = [], string $audience = ''): self {
+    public static function open(A2aTransport $transport, AgentIdentity $me, string $peerKey, float $timeout = 10.0, ?\Closure $serve = null, array $about = [], string $audience = ''): self {
         $deadline = new TimeoutCancellation($timeout);
         $nonce = bin2hex(random_bytes(16));
         try {
-            $channel->send(json_encode(['type' => 'hello', 'version' => self::VERSION, 'key' => $me->publicKey, 'nonce' => $nonce] + $about, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-            $challenge = self::frame($channel->receive($deadline));
+            $transport->send(json_encode(['type' => 'hello', 'version' => self::VERSION, 'key' => $me->publicKey, 'nonce' => $nonce] + $about, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $challenge = self::frame($transport->receive($deadline));
             if (($challenge['type'] ?? null) === 'denied') {
                 throw self::refusal($challenge);
             }
@@ -102,21 +102,21 @@ final class A2aSocket {
                 || !AgentIdentity::verify($peerKey, AgentIdentity::wsServerData($nonce, $serverNonce, $me->fingerprint(), $audience), $signature)) {
                 throw new RuntimeException(t('peer.a2a_client.otvet_podpisan_ne_klyuchom_etogo'));
             }
-            $channel->send(json_encode(['type' => 'auth', 'signature' => $me->sign(AgentIdentity::wsClientData($serverNonce, $nonce, $peerFingerprint, $audience))], JSON_THROW_ON_ERROR));
-            $ready = self::frame($channel->receive($deadline));
+            $transport->send(json_encode(['type' => 'auth', 'signature' => $me->sign(AgentIdentity::wsClientData($serverNonce, $nonce, $peerFingerprint, $audience))], JSON_THROW_ON_ERROR));
+            $ready = self::frame($transport->receive($deadline));
             if (($ready['type'] ?? null) !== 'ready') {
                 // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour says a connection exists
                 //       only after both keys are proven
                 throw self::refusal($ready);
             }
         } catch (CancelledException) {
-            $channel->close();
+            $transport->close();
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . 'handshake).');
         } catch (RuntimeException $e) {
-            $channel->close();
+            $transport->close();
             throw $e;
         }
-        return new self($channel, $serve);
+        return new self($transport, $serve);
     }
 
     /**
@@ -135,7 +135,7 @@ final class A2aSocket {
         $deferred = new DeferredFuture();
         $this->pending[$id] = $deferred;
         try {
-            $this->channel->send(json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $this->transport->send(json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
             $answer = $deferred->getFuture()->await(new CompositeCancellation($cancellation ?? new NullCancellation(), new TimeoutCancellation($timeout)));
         } catch (CancelledException) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . 'timeout).');
@@ -212,7 +212,7 @@ final class A2aSocket {
             }
         })->ignore();
         try {
-            $this->channel->send($frame);
+            $this->transport->send($frame);
         } catch (Throwable) {
             $stream->fail(new ModelCallError('network', null, null, null, t('peer.a2a_client.sosed_ne_otvetil') . 'closed).'));
         }
@@ -231,7 +231,7 @@ final class A2aSocket {
             return;
         }
         try {
-            $this->channel->send(json_encode(['jsonrpc' => '2.0', 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $this->transport->send(json_encode(['jsonrpc' => '2.0', 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         } catch (Throwable) {
             // the connection is gone
         }
@@ -243,7 +243,7 @@ final class A2aSocket {
     }
 
     public function alive(): bool {
-        return !$this->closed && !$this->channel->isClosed();
+        return !$this->closed && !$this->transport->isClosed();
     }
 
     /**
@@ -261,7 +261,7 @@ final class A2aSocket {
         $deferred = new DeferredFuture();
         $this->pending[$id] = $deferred;
         try {
-            $this->channel->send(json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => 'Ping', 'params' => new \stdClass()], JSON_THROW_ON_ERROR));
+            $this->transport->send(json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => 'Ping', 'params' => new \stdClass()], JSON_THROW_ON_ERROR));
             $deferred->getFuture()->await(new TimeoutCancellation($timeout));
             return true;
         } catch (Throwable) {
@@ -281,13 +281,13 @@ final class A2aSocket {
     }
 
     public function close(): void {
-        $this->channel->close();
+        $this->transport->close();
         $this->fail();
     }
 
     private function read(): void {
         try {
-            while (($frame = $this->channel->receive()) !== null) {
+            while (($frame = $this->transport->receive()) !== null) {
                 $message = self::frame($frame);
                 if (isset($message['method']) && !array_key_exists('id', $message)) {
                     // a notice of the other side: nothing is answered
@@ -337,7 +337,7 @@ final class A2aSocket {
             ? A2a::error($id, A2a::ERR_UNAUTHORIZED, 'this agent takes no requests on this connection')
             : ($this->serve)($request, $this);
         try {
-            $this->channel->send(json_encode($answer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $this->transport->send(json_encode($answer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         } catch (Throwable) {
             // the connection is gone
         }

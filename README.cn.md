@@ -18,7 +18,7 @@ AMPHP 智能体的智能体间通信部分，A2A v1.0：智能体由其 ECDSA P-
 |----|------|
 | `AgentIdentity` | P-256 密钥：生成、从 PEM 读取、签名、验证、指纹；每个签名所覆盖的确切数据 |
 | `A2aClient` | 卡片（附其密钥证明）、`SendMessage`、`GetTask`、`CancelTask`、消息之前的文件；按卡片选择 WebSocket 或签名 HTTP |
-| `A2aSocket`、`A2aChannel` | 双方密钥握手之后，在任意通道上的一条 JSON-RPC 连接；双向的请求和通知 |
+| `A2aSocket`、`A2aTransport` | 双方密钥握手之后，在任意传输上的一条 JSON-RPC 连接；双向的请求和通知 |
 | `A2aLinks` | 与其他智能体之间的在线连接，双向均包含 |
 | `A2a` | 错误码、文件限制和方案、消息文本、multipart 上传 |
 | `Models\ModelCallStream`、`Models\ModelCallError`、`Models\PeerModelList` | 邻居的模型：列表、以片段流形式进行的调用、带种类的错误 |

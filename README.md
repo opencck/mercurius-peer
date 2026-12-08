@@ -20,7 +20,7 @@ neighbour, the store of files) lives in the application: it depends on its parti
 |-------|--------------|
 | `AgentIdentity` | A P-256 key: make, read from PEM, sign, verify, fingerprint; the exact data each signature covers |
 | `A2aClient` | Card (with proof of its key), `SendMessage`, `GetTask`, `CancelTask`, files ahead of a message; WebSocket or signed HTTP, by the card |
-| `A2aSocket`, `A2aChannel` | One JSON-RPC connection over any channel after a handshake of both keys; requests both ways and notices |
+| `A2aSocket`, `A2aTransport` | One JSON-RPC connection over any transport after a handshake of both keys; requests both ways and notices |
 | `A2aLinks` | The live connections with other agents, in both directions |
 | `A2a` | Error codes, file limits and scheme, the text of a message, a multipart upload |
 | `Models\ModelCallStream`, `Models\ModelCallError`, `Models\PeerModelList` | Models of a neighbour: the list, a call as a stream of pieces, an error with its kind |

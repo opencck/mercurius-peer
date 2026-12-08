@@ -41,7 +41,7 @@ final class A2aClient {
     /** @var array<string, A2aSocket> open connections by neighbour and key */
     private array $sockets = [];
 
-    /** @param (\Closure(string, string): A2aChannel)|null $connect opens a WebSocket by its url with the entrance token */
+    /** @param (\Closure(string, string): A2aTransport)|null $connect opens a WebSocket by its url with the entrance token */
     public function __construct(
         private readonly HttpClient $http,
         private readonly AgentIdentity $identity,
@@ -876,14 +876,14 @@ final class A2aClient {
         }
         $url = self::socketUrl($peer);
         try {
-            $channel = ($this->connect ?? throw new RuntimeException('no websocket'))($url, $token);
+            $transport = ($this->connect ?? throw new RuntimeException('no websocket'))($url, $token);
         } catch (RuntimeException $e) {
             throw $e;
         } catch (Throwable $e) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').');
         }
         try {
-            $socket = A2aSocket::open($channel, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
+            $socket = A2aSocket::open($transport, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
         } catch (A2aAlreadyLinked $e) {
             // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour's own connection came first: use it
             for ($i = 0; $i < 20; $i++) {

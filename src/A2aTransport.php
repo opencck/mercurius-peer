@@ -11,7 +11,7 @@ use Amp\Cancellation;
  *
  * spec: brief/network.md#вход-по-websocket-и-несколько-ключей
  */
-interface A2aChannel {
+interface A2aTransport {
     public function send(string $text): void;
 
     /** The next frame; null — the connection closed. */

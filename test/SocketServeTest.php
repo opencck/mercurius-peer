@@ -12,7 +12,7 @@ use function Amp\delay;
 
 final class SocketServeTest extends AsyncTestCase {
     public function testServeGetsTheConnectionAndItsEnd(): void {
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         $seen = null;
         $socket = A2aSocket::accepted($ours, static function (array $request, A2aSocket $socket) use (&$seen): array {
             $seen = $socket;
@@ -31,7 +31,7 @@ final class SocketServeTest extends AsyncTestCase {
     }
 
     public function testClosingOurEndStopsWhatTheOtherSideAsked(): void {
-        [$ours] = MemoryChannel::pair();
+        [$ours] = MemoryTransport::pair();
         $socket = A2aSocket::accepted($ours, static fn(array $request): array => ['jsonrpc' => '2.0', 'id' => $request['id'] ?? null, 'result' => []]);
         $socket->close();
         self::assertTrue($socket->gone()->isRequested());

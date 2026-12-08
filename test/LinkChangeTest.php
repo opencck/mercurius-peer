@@ -18,7 +18,7 @@ use function Amp\delay;
  */
 final class LinkChangeTest extends AsyncTestCase {
     private static function socket(): A2aSocket {
-        [$ours] = MemoryChannel::pair();
+        [$ours] = MemoryTransport::pair();
         return A2aSocket::accepted($ours, static fn(array $request): array => []);
     }
 

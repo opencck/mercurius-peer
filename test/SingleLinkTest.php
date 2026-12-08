@@ -8,7 +8,7 @@ use Amp\Http\Client\HttpClient;
 use Amp\PHPUnit\AsyncTestCase;
 use Mercurius\Peer\A2a;
 use Mercurius\Peer\A2aAlreadyLinked;
-use Mercurius\Peer\A2aChannel;
+use Mercurius\Peer\A2aTransport;
 use Mercurius\Peer\A2aClient;
 use Mercurius\Peer\A2aLinks;
 use Mercurius\Peer\A2aSocket;
@@ -25,12 +25,12 @@ use function Amp\delay;
  */
 final class SingleLinkTest extends AsyncTestCase {
     private static function socket(): A2aSocket {
-        [$ours] = MemoryChannel::pair();
+        [$ours] = MemoryTransport::pair();
         return A2aSocket::accepted($ours, static fn(array $request): array => ['jsonrpc' => '2.0', 'id' => $request['id'] ?? null, 'result' => []]);
     }
 
     public function testRefusalAfterTheProofIsAlreadyLinked(): void {
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         $server = async(static function () use ($theirs): void {
             $theirs->next();
             $theirs->json(['type' => 'challenge', 'nonce' => 'x']);
@@ -46,7 +46,7 @@ final class SingleLinkTest extends AsyncTestCase {
         // the neighbour proves who it is, checks ours, then says a connection exists
         $me = AgentIdentity::generate();
         $neighbour = AgentIdentity::generate();
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         $server = async(static function () use ($theirs, $me, $neighbour): void {
             $hello = $theirs->next() ?? [];
             $nonce = isset($hello['nonce']) && is_string($hello['nonce']) ? $hello['nonce'] : '';
@@ -64,13 +64,13 @@ final class SingleLinkTest extends AsyncTestCase {
     }
 
     public function testProbeTellsALiveConnectionFromADeadOne(): void {
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         $live = A2aSocket::accepted($ours, static fn(array $r): array => []);
         $answering = A2aSocket::accepted($theirs, static fn(array $r): array => ['jsonrpc' => '2.0', 'id' => $r['id'] ?? null, 'error' => ['code' => -32601, 'message' => 'no']]);
         self::assertTrue($live->probe(1.0), 'any answer, an error too, says the other side is there');
         $answering->close();
 
-        [$silent] = MemoryChannel::pair();
+        [$silent] = MemoryTransport::pair();
         // the timer of a timeout does not hold the loop; in an agent other work does, here this one
         $busy = \Revolt\EventLoop::delay(1.0, static fn() => null);
         self::assertFalse(A2aSocket::accepted($silent, static fn(array $r): array => [])->probe(0.1));
@@ -105,8 +105,8 @@ final class SingleLinkTest extends AsyncTestCase {
         $neighbour = AgentIdentity::generate();
         $links = new A2aLinks();
         $winner = self::socket();
-        $connect = static function (string $url, string $token) use ($links, $winner, $me, $neighbour): A2aChannel {
-            [$ours, $theirs] = MemoryChannel::pair();
+        $connect = static function (string $url, string $token) use ($links, $winner, $me, $neighbour): A2aTransport {
+            [$ours, $theirs] = MemoryTransport::pair();
             async(static function () use ($theirs, $links, $winner, $me, $neighbour): void {
                 $hello = $theirs->next() ?? [];
                 $nonce = isset($hello['nonce']) && is_string($hello['nonce']) ? $hello['nonce'] : '';

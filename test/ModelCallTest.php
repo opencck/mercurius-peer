@@ -24,9 +24,9 @@ use function Amp\async;
 use function Amp\delay;
 
 final class ModelCallTest extends AsyncTestCase {
-    /** @return array{A2aSocket, MemoryChannel} our end as a socket, the neighbour's end as a raw channel */
+    /** @return array{A2aSocket, MemoryTransport} our end as a socket, the neighbour's end as a raw channel */
     private static function link(): array {
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         return [A2aSocket::accepted($ours, static fn(array $request): array => A2a::error($request['id'] ?? null, A2a::ERR_UNAUTHORIZED, 'no')), $theirs];
     }
 
@@ -232,12 +232,12 @@ final class ModelCallTest extends AsyncTestCase {
         rmdir($dir);
     }
 
-    private static function parts(MemoryChannel $neighbour): int {
+    private static function parts(MemoryTransport $neighbour): int {
         return count(array_filter($neighbour->received, static fn(string $frame): bool => str_contains($frame, '"' . A2a::PUT_FILE_PART . '"')));
     }
 
     public function testSecondLinkIsRefused(): void {
-        [$ours, $theirs] = MemoryChannel::pair();
+        [$ours, $theirs] = MemoryTransport::pair();
         $server = async(static function () use ($theirs): void {
             $theirs->next();
             $theirs->json(['type' => 'denied', 'code' => A2a::ERR_ALREADY_LINKED, 'reason' => 'a connection exists']);

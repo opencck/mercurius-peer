@@ -7,10 +7,10 @@ namespace Mercurius\Peer\Test;
 use Amp\Cancellation;
 use Amp\Pipeline\ConcurrentIterator;
 use Amp\Pipeline\Queue;
-use Mercurius\Peer\A2aChannel;
+use Mercurius\Peer\A2aTransport;
 
 /** One end of a connection in memory: what one end sends, the other receives, in order. */
-final class MemoryChannel implements A2aChannel {
+final class MemoryTransport implements A2aTransport {
     /** @var Queue<string> */
     private Queue $inbox;
     /** @var ConcurrentIterator<string> */
