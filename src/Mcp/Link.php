@@ -11,7 +11,7 @@ use RuntimeException;
  * What the tools of the network need from Mercurius: the bridge reaches it over A2A, the entrance /mcp of the core
  * hands the call to its own server of A2A. A refusal is a RuntimeException with its reason.
  *
- * spec: brief/network.md#два-входа
+ * spec: brief/network.md#две-точки-входа
  */
 interface Link {
     /**
