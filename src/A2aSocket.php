@@ -19,9 +19,9 @@ use function Amp\async;
 use function Mercurius\Peer\t;
 
 /**
- * The leader's end of a connection to a neighbour: the handshake (the leader's key and number, the neighbour's number
- * signed by the neighbour and checked against its pinned key, the neighbour's number signed by the leader), then
- * JSON-RPC requests matched by id. Frames are read all the time in a fiber of their own, so the neighbour never stalls
+ * The leader's end of a connection to a peer: the handshake (the leader's key and number, the peer's number
+ * signed by the peer and checked against its pinned key, the peer's number signed by the leader), then
+ * JSON-RPC requests matched by id. Frames are read all the time in a fiber of their own, so the peer never stalls
  * on a full connection; a closed connection fails what waits. The connection goes both ways: a frame with a method is a
  * request of the other side, answered by the given handler (the other side's tasks for this agent); none — refused.
  *
@@ -79,12 +79,12 @@ final class A2aSocket {
     }
 
     /**
-     * @param (\Closure(array<array-key, mixed>, self): array<string, mixed>)|null $serve answers requests of the neighbour
-     * @param array{name?: string, url?: string} $about what this agent tells of itself: a neighbour that does not know
+     * @param (\Closure(array<array-key, mixed>, self): array<string, mixed>)|null $serve answers requests of the peer
+     * @param array{name?: string, url?: string} $about what this agent tells of itself: a peer that does not know
      *        it yet shows this to its owner
      * @param string $audience the address this agent dialed: both signatures of the handshake name it, so a handshake
      *        relayed by another instance does not hold at either end
-     * @throws RuntimeException the neighbour refused, or it is not who its pinned key says
+     * @throws RuntimeException the peer refused, or it is not who its pinned key says
      */
     public static function open(A2aTransport $transport, AgentIdentity $me, string $peerKey, float $timeout = 10.0, ?\Closure $serve = null, array $about = [], string $audience = ''): self {
         $deadline = new TimeoutCancellation($timeout);
@@ -105,7 +105,7 @@ final class A2aSocket {
             $transport->send(json_encode(['type' => 'auth', 'signature' => $me->sign(AgentIdentity::wsClientData($serverNonce, $nonce, $peerFingerprint, $audience))], JSON_THROW_ON_ERROR));
             $ready = self::frame($transport->receive($deadline));
             if (($ready['type'] ?? null) !== 'ready') {
-                // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour says a connection exists
+                // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the peer says a connection exists
                 //       only after both keys are proven
                 throw self::refusal($ready);
             }
@@ -180,7 +180,7 @@ final class A2aSocket {
             try {
                 $this->request(A2a::CANCEL_MODEL_CALL, ['call' => $callKey], null, 10.0);
             } catch (Throwable) {
-                // the neighbour stops the call itself when the connection is gone
+                // the peer stops the call itself when the connection is gone
             }
         });
         /** @var DeferredFuture<array<array-key, mixed>> $deferred */
@@ -360,7 +360,7 @@ final class A2aSocket {
         }
     }
 
-    /** @param array<array-key, mixed> $frame a denial of the neighbour */
+    /** @param array<array-key, mixed> $frame a denial of the peer */
     private static function refusal(array $frame): RuntimeException {
         return ($frame['code'] ?? null) === A2a::ERR_ALREADY_LINKED
             ? new A2aAlreadyLinked(t('peer.models.already_linked') . self::reason($frame))

@@ -7,7 +7,7 @@ namespace Mercurius\Peer\Models;
 use Mercurius\Peer\A2a;
 
 /**
- * The answer to ListModels: the models a neighbour gives us and the limit it set for us. The answer is untrusted data —
+ * The answer to ListModels: the models a peer gives us and the limit it set for us. The answer is untrusted data —
  * a model with a bad name or kind is dropped, numbers out of range become unknown, at most A2a::MODELS_MAX models.
  *
  * spec: brief/network.md#принимающая-сторона

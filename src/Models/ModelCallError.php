@@ -8,7 +8,7 @@ use Mercurius\Peer\A2a;
 use RuntimeException;
 
 /**
- * A call to a neighbour's model failed. The kind is one of the error kinds of a model provider (the values of
+ * A call to a peer's model failed. The kind is one of the error kinds of a model provider (the values of
  * Mercurius\Llm\ErrorKind, repeated here: this package does not depend on the llm one); the reason says why the giving
  * side refused (`lost` — the result of a repeated call is gone); retryAfter and resetsAt say when to come back.
  * The message is for people; a machine reads only data().
@@ -19,7 +19,7 @@ final class ModelCallError extends RuntimeException {
     public const KINDS = ['auth', 'rate_limited', 'bad_request', 'context_length', 'content_filter', 'server', 'timeout',
         'network', 'insufficient_credits', 'unknown'];
     public const REASONS = ['no_grant', 'gone', 'limit', 'paused', 'busy', 'loop', 'too_large', 'revoked', 'plan', 'lost'];
-    /** a pause longer than a day is not a pause a neighbour may ask for */
+    /** a pause longer than a day is not a pause a peer may ask for */
     private const RETRY_MAX = 86_400.0;
 
     public readonly string $kind;

@@ -32,12 +32,12 @@ use Mercurius\Peer\AgentIdentity;
 
 $me = AgentIdentity::fromPem($pemKeptByYou);
 $client = new A2aClient($httpClient, $me);
-$card = $client->provenCard('https://neighbour.example.com');   // throws when the card does not prove its key
-$task = $client->send($neighbour, $token, bin2hex(random_bytes(8)), 'Summarise the report', 0, []);
-$directory = $client->peers($neighbour, $token);   // 它知道的智能体：地址、WebSocket、密钥；counts {total, visible}
+$card = $client->provenCard('https://peer.example.com');   // throws when the card does not prove its key
+$task = $client->send($peer, $token, bin2hex(random_bytes(8)), 'Summarise the report', 0, []);
+$directory = $client->peers($peer, $token);   // 它知道的智能体：地址、WebSocket、密钥；counts {total, visible}
 ```
 
-`$neighbour` 是你的 `PeerEndpoint`：名称、地址、来自已验证名片的公钥以及名片本身。若名片指明 WebSocket 传输，客户端会
+`$peer` 是你的 `PeerEndpoint`：名称、地址、来自已验证名片的公钥以及名片本身。若名片指明 WebSocket 传输，客户端会
 打开一个带密钥握手的连接并保持它；否则每个请求都是一次签名的 HTTP 调用。只有当 Mercurius 给你的密钥分配的角色拥有
 `peers` 权限时，它才会响应 `peers()`。
 
@@ -48,11 +48,11 @@ $directory = $client->peers($neighbour, $token);   // 它知道的智能体：�
 Mercurius 可以把自己提供方的模型交给另一个智能体使用。客户端负责列出并调用它们：
 
 ```php
-$list = $client->models($neighbour, $token);            // PeerModelList：模型（名称、种类、窗口、价格、paid）以及你的限额
-$call = $client->callModel($neighbour, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
+$list = $client->models($peer, $token);            // PeerModelList：模型（名称、种类、窗口、价格、paid）以及你的限额
+$call = $client->callModel($peer, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
 foreach ($call as $piece) { /* ModelDelta：文本、推理、工具调用 */ }
 $result = $call->result();                              // 文本、工具调用、usage、usd；失败时抛出 ModelCallError
-$usage = $client->modelUsage($neighbour, $token, 'day'); // 你在对方那里花了多少，限额还剩多少
+$usage = $client->modelUsage($peer, $token, 'day'); // 你在对方那里花了多少，限额还剩多少
 ```
 
 - 错误是一个值：`ModelCallError` 带有提供方错误的种类（`rate_limited`、`server` 等）、给出方拒绝的原因（`no_grant`、

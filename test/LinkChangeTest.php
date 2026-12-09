@@ -11,8 +11,8 @@ use Mercurius\Peer\A2aSocket;
 use function Amp\delay;
 
 /**
- * Who uses a neighbour over its connection hears when the neighbour became reachable and when it stopped being: a
- * second connection to the same key that closes does not make the neighbour unreachable.
+ * Who uses a peer over its connection hears when the peer became reachable and when it stopped being: a
+ * second connection to the same key that closes does not make the peer unreachable.
  *
  * spec: brief/network.md#принимающая-сторона
  */

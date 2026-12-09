@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Peer\Models;
 
 /**
- * One model a neighbour gives: its name, kind, what it reads, its window and price. `paid` says whether the first giver
+ * One model a peer gives: its name, kind, what it reads, its window and price. `paid` says whether the first giver
  * pays per token (`key`) or not at all (`none` — a subscription, a free or local model).
  *
  * spec: brief/network.md#методы-моделей-в-протоколе

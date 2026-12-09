@@ -6,5 +6,5 @@ namespace Mercurius\Peer;
 
 use RuntimeException;
 
-/** The neighbour has no such entrance (it changed its transport): its card is read again. */
+/** The peer has no such entrance (it changed its transport): its card is read again. */
 final class A2aMoved extends RuntimeException {}

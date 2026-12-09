@@ -34,12 +34,12 @@ use Mercurius\Peer\AgentIdentity;
 
 $me = AgentIdentity::fromPem($pemKeptByYou);
 $client = new A2aClient($httpClient, $me);
-$card = $client->provenCard('https://neighbour.example.com');   // исключение, если карточка не доказала ключ
-$task = $client->send($neighbour, $token, bin2hex(random_bytes(8)), 'Сделай сводку отчёта', 0, []);
-$directory = $client->peers($neighbour, $token);   // агенты, которых он знает: адреса, WebSocket, ключи; counts {total, visible}
+$card = $client->provenCard('https://peer.example.com');   // исключение, если карточка не доказала ключ
+$task = $client->send($peer, $token, bin2hex(random_bytes(8)), 'Сделай сводку отчёта', 0, []);
+$directory = $client->peers($peer, $token);   // агенты, которых он знает: адреса, WebSocket, ключи; counts {total, visible}
 ```
 
-`$neighbour` — ваш `PeerEndpoint`: имя, адрес, открытый ключ из проверенной карточки, сама карточка. Если карточка
+`$peer` — ваш `PeerEndpoint`: имя, адрес, открытый ключ из проверенной карточки, сама карточка. Если карточка
 называет транспорт WebSocket, клиент открывает одно соединение с проверкой ключей и держит его; иначе каждый запрос —
 подписанный вызов HTTP. На `peers()` Меркурий отвечает, только если у роли, которую он дал вашему ключу, есть право
 `peers`.
@@ -51,11 +51,11 @@ $directory = $client->peers($neighbour, $token);   // агенты, которы
 Меркурий может отдать модели своих провайдеров другому агенту. Клиент их перечисляет и вызывает:
 
 ```php
-$list = $client->models($neighbour, $token);            // PeerModelList: модели (имя, вид, окно, цена, paid) и ваш предел
-$call = $client->callModel($neighbour, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
+$list = $client->models($peer, $token);            // PeerModelList: модели (имя, вид, окно, цена, paid) и ваш предел
+$call = $client->callModel($peer, $token, bin2hex(random_bytes(16)), 'opus', 'chat', $request, [], stream: true);
 foreach ($call as $piece) { /* ModelDelta: текст, рассуждение, вызовы инструментов */ }
 $result = $call->result();                              // текст, вызовы инструментов, usage, usd; бросает ModelCallError
-$usage = $client->modelUsage($neighbour, $token, 'day'); // сколько вы потратили у соседа и что осталось от предела
+$usage = $client->modelUsage($peer, $token, 'day'); // сколько вы потратили у соседа и что осталось от предела
 ```
 
 - Ошибка — значение: `ModelCallError` несёт вид ошибки провайдера (`rate_limited`, `server`, ...), причину отказа

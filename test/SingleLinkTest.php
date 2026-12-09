@@ -43,21 +43,21 @@ final class SingleLinkTest extends AsyncTestCase {
         }
         $server->await();
 
-        // the neighbour proves who it is, checks ours, then says a connection exists
+        // the peer proves who it is, checks ours, then says a connection exists
         $me = AgentIdentity::generate();
-        $neighbour = AgentIdentity::generate();
+        $peerKey = AgentIdentity::generate();
         [$ours, $theirs] = MemoryTransport::pair();
-        $server = async(static function () use ($theirs, $me, $neighbour): void {
+        $server = async(static function () use ($theirs, $me, $peerKey): void {
             $hello = $theirs->next() ?? [];
             $nonce = isset($hello['nonce']) && is_string($hello['nonce']) ? $hello['nonce'] : '';
-            $theirs->json(['type' => 'challenge', 'nonce' => 'server-nonce-0123456789', 'key' => $neighbour->publicKey,
-                'signature' => $neighbour->sign(AgentIdentity::wsServerData($nonce, 'server-nonce-0123456789', $me->fingerprint(), ''))]);
+            $theirs->json(['type' => 'challenge', 'nonce' => 'server-nonce-0123456789', 'key' => $peerKey->publicKey,
+                'signature' => $peerKey->sign(AgentIdentity::wsServerData($nonce, 'server-nonce-0123456789', $me->fingerprint(), ''))]);
             $theirs->next();
             $theirs->json(['type' => 'denied', 'code' => A2a::ERR_ALREADY_LINKED, 'reason' => 'a connection exists']);
         });
         $this->expectException(A2aAlreadyLinked::class);
         try {
-            A2aSocket::open($ours, $me, $neighbour->publicKey);
+            A2aSocket::open($ours, $me, $peerKey->publicKey);
         } finally {
             $server->await();
         }
@@ -90,7 +90,7 @@ final class SingleLinkTest extends AsyncTestCase {
         self::assertTrue($out->alive());
         self::assertFalse($in->alive());
 
-        // there the smaller key is the neighbour's: the connection it opened stays, on both sides alike
+        // there the smaller key is the peer's: the connection it opened stays, on both sides alike
         $links = new A2aLinks();
         $out = self::socket();
         $in = self::socket();
@@ -102,19 +102,19 @@ final class SingleLinkTest extends AsyncTestCase {
 
     public function testTheClientUsesTheConnectionThatWon(): void {
         $me = AgentIdentity::generate();
-        $neighbour = AgentIdentity::generate();
+        $peerKey = AgentIdentity::generate();
         $links = new A2aLinks();
         $winner = self::socket();
-        $connect = static function (string $url, string $token) use ($links, $winner, $me, $neighbour): A2aTransport {
+        $connect = static function (string $url, string $token) use ($links, $winner, $me, $peerKey): A2aTransport {
             [$ours, $theirs] = MemoryTransport::pair();
-            async(static function () use ($theirs, $links, $winner, $me, $neighbour): void {
+            async(static function () use ($theirs, $links, $winner, $me, $peerKey): void {
                 $hello = $theirs->next() ?? [];
                 $nonce = isset($hello['nonce']) && is_string($hello['nonce']) ? $hello['nonce'] : '';
-                $theirs->json(['type' => 'challenge', 'nonce' => 'server-nonce-0123456789', 'key' => $neighbour->publicKey,
-                    'signature' => $neighbour->sign(AgentIdentity::wsServerData($nonce, 'server-nonce-0123456789', $me->fingerprint(), 'https://north.example'))]);
+                $theirs->json(['type' => 'challenge', 'nonce' => 'server-nonce-0123456789', 'key' => $peerKey->publicKey,
+                    'signature' => $peerKey->sign(AgentIdentity::wsServerData($nonce, 'server-nonce-0123456789', $me->fingerprint(), 'https://north.example'))]);
                 $theirs->next();
-                // the neighbour's own connection to us came up a moment earlier
-                $links->add(A2aLinks::IN, 'north', $neighbour->fingerprint(), $winner, $me->fingerprint());
+                // the peer's own connection to us came up a moment earlier
+                $links->add(A2aLinks::IN, 'north', $peerKey->fingerprint(), $winner, $me->fingerprint());
                 $theirs->json(['type' => 'denied', 'code' => A2a::ERR_ALREADY_LINKED, 'reason' => 'a connection exists']);
             })->ignore();
             return $ours;
@@ -125,7 +125,7 @@ final class SingleLinkTest extends AsyncTestCase {
             }
         };
         $client = new A2aClient(new HttpClient($noHttp, []), $me, null, $connect, $links);
-        $peer = new class ($neighbour->publicKey) implements \Mercurius\Peer\PeerEndpoint {
+        $peer = new class ($peerKey->publicKey) implements \Mercurius\Peer\PeerEndpoint {
             public function __construct(private readonly string $key) {}
 
             public function peerName(): string {

@@ -237,7 +237,7 @@ final class NetworkToolsTest extends TestCase {
     /** a break while waiting does not lose the task: sending again would give the agent the message twice */
     public function testABreakWhileWaitingKeepsTheTask(): void {
         $this->link->sent = ['id' => 'task-6', 'status' => ['state' => 'TASK_STATE_WORKING']];
-        $this->link->fail = 'The neighbor did not respond (closed).';
+        $this->link->fail = 'The peer did not respond (closed).';
 
         $result = $this->call('message_send', ['text' => 'Собери отчёт', 'wait' => 30]);
 
@@ -330,7 +330,7 @@ final class NetworkToolsTest extends TestCase {
     }
 
     public function testARefusalIsAValue(): void {
-        $this->link->fail = 'the neighbour refused: this stream is not given to this agent';
+        $this->link->fail = 'the peer refused: this stream is not given to this agent';
 
         $result = $this->call('streams');
 

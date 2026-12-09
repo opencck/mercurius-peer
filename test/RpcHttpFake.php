@@ -11,7 +11,7 @@ use Amp\Http\Client\Response;
 use Mercurius\Peer\AgentIdentity;
 use RuntimeException;
 
-/** Answers a JSON-RPC request with a result signed by the neighbour's key, as a Mercurius does. */
+/** Answers a JSON-RPC request with a result signed by the peer's key, as a Mercurius does. */
 final class RpcHttpFake implements DelegateHttpClient {
     /** @param \Closure(string, array<array-key, mixed>): array<string, mixed> $result gets the method and its params */
     public function __construct(private readonly AgentIdentity $key, private readonly \Closure $result) {}

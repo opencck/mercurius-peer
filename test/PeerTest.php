@@ -25,11 +25,11 @@ final class PeerTest extends AsyncTestCase {
             public function __construct(private readonly ?array $card) {}
 
             public function peerName(): string {
-                return 'neighbour';
+                return 'peer';
             }
 
             public function peerUrl(): string {
-                return 'https://neighbour.example.com';
+                return 'https://peer.example.com';
             }
 
             public function peerPublicKey(): string {
@@ -49,7 +49,7 @@ final class PeerTest extends AsyncTestCase {
     public function testAKeySignsAndOnlyItsSignatureOfTheSameDataPasses(): void {
         $one = AgentIdentity::generate();
         $other = AgentIdentity::generate();
-        $data = AgentIdentity::requestData('POST', '/a2a', '1700000000', 'nonce', '{"a":1}', 'https://neighbour.example.com');
+        $data = AgentIdentity::requestData('POST', '/a2a', '1700000000', 'nonce', '{"a":1}', 'https://peer.example.com');
 
         $signature = $one->sign($data);
 
@@ -80,46 +80,46 @@ final class PeerTest extends AsyncTestCase {
     }
 
     public function testTheCardSaysTheTransport(): void {
-        self::assertSame('ws', A2aClient::transport(self::peer(['mercurius' => ['transport' => 'ws', 'ws' => 'wss://neighbour.example.com/a2a/ws']])));
-        self::assertSame('wss://neighbour.example.com/a2a/ws', A2aClient::socketUrl(self::peer(['mercurius' => ['ws' => 'wss://neighbour.example.com/a2a/ws']])));
-        self::assertSame('http', A2aClient::transport(self::peer(null)), 'a neighbour added before its card said it');
-        self::assertSame('mercurius-neighbour', A2aClient::nameOfUrl('https://mercurius-neighbour.srv.example.com/'));
+        self::assertSame('ws', A2aClient::transport(self::peer(['mercurius' => ['transport' => 'ws', 'ws' => 'wss://peer.example.com/a2a/ws']])));
+        self::assertSame('wss://peer.example.com/a2a/ws', A2aClient::socketUrl(self::peer(['mercurius' => ['ws' => 'wss://peer.example.com/a2a/ws']])));
+        self::assertSame('http', A2aClient::transport(self::peer(null)), 'a peer added before its card said it');
+        self::assertSame('mercurius-peer', A2aClient::nameOfUrl('https://mercurius-peer.srv.example.com/'));
     }
 
     public function testACardCountsOnlyWhenItProvesItsKey(): void {
-        $neighbour = AgentIdentity::generate();
-        $base = 'https://neighbour.example.com';
-        $proving = new CardHttpFake(static function (string $nonce) use ($neighbour, $base): array {
-            return ['name' => 'neighbour', 'mercurius' => ['publicKey' => $neighbour->publicKey, 'proof' => $neighbour->sign(AgentIdentity::cardProofData($nonce, $base))]];
+        $peerKey = AgentIdentity::generate();
+        $base = 'https://peer.example.com';
+        $proving = new CardHttpFake(static function (string $nonce) use ($peerKey, $base): array {
+            return ['name' => 'peer', 'mercurius' => ['publicKey' => $peerKey->publicKey, 'proof' => $peerKey->sign(AgentIdentity::cardProofData($nonce, $base))]];
         });
         $client = new A2aClient(new HttpClient($proving, []), AgentIdentity::generate());
-        self::assertSame('neighbour', $client->provenCard($base)['name'] ?? null);
+        self::assertSame('peer', $client->provenCard($base)['name'] ?? null);
 
         // a card copied from another agent: its proof was made for another number
-        $copied = new CardHttpFake(static function (string $nonce) use ($neighbour, $base): array {
-            return ['name' => 'neighbour', 'mercurius' => ['publicKey' => $neighbour->publicKey, 'proof' => $neighbour->sign(AgentIdentity::cardProofData('old', $base))]];
+        $copied = new CardHttpFake(static function (string $nonce) use ($peerKey, $base): array {
+            return ['name' => 'peer', 'mercurius' => ['publicKey' => $peerKey->publicKey, 'proof' => $peerKey->sign(AgentIdentity::cardProofData('old', $base))]];
         });
         $this->expectException(RuntimeException::class);
         (new A2aClient(new HttpClient($copied, []), AgentIdentity::generate()))->provenCard($base);
     }
 
-    /** spec: brief/network.md#справочник-сети — the directory of the network, asked of a neighbour as a method */
-    public function testTheDirectoryOfANeighbourIsAskedAsAMethod(): void {
-        $neighbour = AgentIdentity::generate();
+    /** spec: brief/network.md#справочник-сети — the directory of the network, asked of a peer as a method */
+    public function testTheDirectoryOfAPeerIsAskedAsAMethod(): void {
+        $peerKey = AgentIdentity::generate();
         $asked = [];
-        $http = new RpcHttpFake($neighbour, static function (string $method) use (&$asked): array {
+        $http = new RpcHttpFake($peerKey, static function (string $method) use (&$asked): array {
             $asked[] = $method;
             return ['counts' => ['total' => 2, 'visible' => 1], 'neighbours' => [['name' => 'north', 'ws' => 'wss://north.example/a2a/ws']]];
         });
-        $peer = new class ($neighbour->publicKey) implements PeerEndpoint {
+        $peer = new class ($peerKey->publicKey) implements PeerEndpoint {
             public function __construct(private readonly string $key) {}
 
             public function peerName(): string {
-                return 'neighbour';
+                return 'peer';
             }
 
             public function peerUrl(): string {
-                return 'https://neighbour.example.com';
+                return 'https://peer.example.com';
             }
 
             public function peerPublicKey(): string {
@@ -141,11 +141,11 @@ final class PeerTest extends AsyncTestCase {
         self::assertSame(['total' => 2, 'visible' => 1], $directory['counts'] ?? null);
     }
 
-    /** spec: brief/network.md#сообщения-агента-в-места — the places of a neighbour, a message and a question there */
+    /** spec: brief/network.md#сообщения-агента-в-места — the places of a peer, a message and a question there */
     public function testPlacesPostAndAskAreMethods(): void {
-        $neighbour = AgentIdentity::generate();
+        $peerKey = AgentIdentity::generate();
         $asked = [];
-        $http = new RpcHttpFake($neighbour, static function (string $method, array $params) use (&$asked): array {
+        $http = new RpcHttpFake($peerKey, static function (string $method, array $params) use (&$asked): array {
             $asked[] = [$method, $params];
             return match ($method) {
                 'ListPlaces' => ['places' => [['place' => '-100/7', 'title' => 'the topic', 'channel' => 'telegram', 'project' => null, 'via' => 'stream', 'ask' => true]]],
@@ -153,15 +153,15 @@ final class PeerTest extends AsyncTestCase {
                 default => ['task' => ['id' => 'task-1', 'status' => ['state' => 'TASK_STATE_WORKING']]],
             };
         });
-        $peer = new class ($neighbour->publicKey) implements PeerEndpoint {
+        $peer = new class ($peerKey->publicKey) implements PeerEndpoint {
             public function __construct(private readonly string $key) {}
 
             public function peerName(): string {
-                return 'neighbour';
+                return 'peer';
             }
 
             public function peerUrl(): string {
-                return 'https://neighbour.example.com';
+                return 'https://peer.example.com';
             }
 
             public function peerPublicKey(): string {

@@ -88,7 +88,7 @@ final class AgentIdentity {
     /** What is signed in a request: method, path, time, a one-time number and the hash of the body. */
     /**
      * @param string $audience the address of the instance the request is for: a request signed for one instance is
-     *        no good at another (a neighbour that got it cannot replay it elsewhere)
+     *        no good at another (a peer that got it cannot replay it elsewhere)
      */
     public static function requestData(string $method, string $path, string $timestamp, string $nonce, string $body, string $audience): string {
         return self::requestDataOfHash($method, $path, $timestamp, $nonce, hash('sha256', $body), $audience);

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Peer\Models;
 
 /**
- * The names of the models a neighbour gives: the name it gave and the alias its owner chose. A name never holds a comma,
+ * The names of the models a peer gives: the name it gave and the alias its owner chose. A name never holds a comma,
  * a space or an invisible character — lists of models are kept as strings joined by commas.
  *
  * spec: brief/network.md#имена-моделей-соседа-и-псевдонимы

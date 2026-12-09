@@ -20,7 +20,7 @@ final class A2a {
     /** a file sent ahead by POST /a2a/files is named in the message by this scheme and its id */
     public const SCHEME = 'a2a-file:';
 
-    // spec: brief/network.md#методы-моделей-в-протоколе — the models an agent gives to its neighbours
+    // spec: brief/network.md#методы-моделей-в-протоколе — the models an agent gives to its peers
     public const LIST_MODELS = 'ListModels';
     public const CALL_MODEL = 'CallModel';
     public const GET_MODEL_CALL = 'GetModelCall';
@@ -43,9 +43,9 @@ final class A2a {
 
     /** a request to a model without its files */
     public const MODEL_BODY_MAX = 28_000_000;
-    /** fingerprints in the path of a call through a chain of neighbours */
+    /** fingerprints in the path of a call through a chain of peers */
     public const PATH_MAX = 64;
-    /** models taken from one neighbour */
+    /** models taken from one peer */
     public const MODELS_MAX = 2000;
     /** one part of a file over a link: in base64 it fits a 256 KB frame */
     public const FILE_PART = 180_000;
@@ -106,7 +106,7 @@ final class A2a {
     }
 
     /**
-     * A multipart/form-data body of files, for an upload to a neighbour.
+     * A multipart/form-data body of files, for an upload to a peer.
      *
      * @param list<array{name: string, bytes: string, mediaType?: string}> $files
      * @return array{string, string} [content type, body]

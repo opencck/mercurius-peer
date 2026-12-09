@@ -19,9 +19,9 @@ use function Amp\delay;
 use function Mercurius\Peer\t;
 
 /**
- * One call to a neighbour's model: the pieces it sends (ModelDelta) in order, then its result. The deadline of the call
+ * One call to a peer's model: the pieces it sends (ModelDelta) in order, then its result. The deadline of the call
  * is silence, not length: every piece and every sign of life prolongs the wait; `silence` seconds without either — the
- * call is broken (`network`); `deadline` seconds in all — `timeout`. A cancellation tells the neighbour to stop.
+ * call is broken (`network`); `deadline` seconds in all — `timeout`. A cancellation tells the peer to stop.
  *
  * spec: brief/network.md#запрос-к-текстовой-модели
  *
@@ -36,7 +36,7 @@ final class ModelCallStream implements IteratorAggregate {
     private readonly float $started;
     private string $cancelId = '';
 
-    /** @param (Closure(): void)|null $cancel tells the neighbour to stop the call */
+    /** @param (Closure(): void)|null $cancel tells the peer to stop the call */
     public function __construct(
         private readonly float $silence = 120.0,
         private readonly float $deadline = 900.0,
@@ -119,7 +119,7 @@ final class ModelCallStream implements IteratorAggregate {
      * The result of the call.
      *
      * @return array<array-key, mixed>
-     * @throws ModelCallError the neighbour refused or the call broke
+     * @throws ModelCallError the peer refused or the call broke
      * @throws CancelledException the call was cancelled here
      */
     public function result(): array {

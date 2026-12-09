@@ -26,10 +26,10 @@ use function Amp\File\openFile;
 use function Mercurius\Peer\t;
 
 /**
- * Talks to a neighbouring agent over A2A v1.0: its card, a task, the state of a task. The transport is the one the
- * neighbour's card names: WebSocket (one connection, the keys proved once by the handshake) or HTTP (each request
- * signed). This agent presents to each neighbour the key chosen for it; an answer counts only when it comes from the
- * key pinned for the neighbour. Errors carry no token.
+ * Talks to a peer over A2A v1.0: its card, a task, the state of a task. The transport is the one the
+ * peer's card names: WebSocket (one connection, the keys proved once by the handshake) or HTTP (each request
+ * signed). This agent presents to each peer the key chosen for it; an answer counts only when it comes from the
+ * key pinned for the peer. Errors carry no token.
  *
  * spec: brief/network.md#вход-по-websocket-и-несколько-ключей
  *
@@ -38,7 +38,7 @@ use function Mercurius\Peer\t;
  *      agent; here without streaming: the leader polls GetTask
  */
 final class A2aClient {
-    /** @var array<string, A2aSocket> open connections by neighbour and key */
+    /** @var array<string, A2aSocket> open connections by peer and key */
     private array $sockets = [];
 
     /** @param (\Closure(string, string): A2aTransport)|null $connect opens a WebSocket by its url with the entrance token */
@@ -49,9 +49,9 @@ final class A2aClient {
         private readonly ?\Closure $connect = null,
         /** live connections with other agents, in both directions */
         private readonly ?A2aLinks $links = null,
-        /** @var (\Closure(string, string, string): ((\Closure(array<array-key, mixed>, A2aSocket): array<string, mixed>)|null))|null who answers the neighbour's requests: by its key, name and address */
+        /** @var (\Closure(string, string, string): ((\Closure(array<array-key, mixed>, A2aSocket): array<string, mixed>)|null))|null who answers the peer's requests: by its key, name and address */
         private readonly ?\Closure $serveFor = null,
-        /** the public address of this agent: a neighbour that does not know it yet shows it and its name to its owner */
+        /** the public address of this agent: a peer that does not know it yet shows it and its name to its owner */
         private readonly string $self = '',
         /** http — files go ahead by POST /a2a/files; ws — as bytes in the message over a WebSocket */
         public readonly string $fileTransport = 'http',
@@ -72,7 +72,7 @@ final class A2aClient {
     }
 
     /**
-     * Any method of A2A at the neighbour, over its transport; a refusal is a RuntimeException with the reason.
+     * Any method of A2A at the peer, over its transport; a refusal is a RuntimeException with the reason.
      *
      * spec: brief/network.md#инструменты-mcp-сети — the tools of a client of MCP are methods of A2A
      *
@@ -83,13 +83,13 @@ final class A2aClient {
         return $this->call($peer, $token, $method, $params, $cancellation);
     }
 
-    /** The first label of the host of an address: what an instance calls itself to a neighbour. */
+    /** The first label of the host of an address: what an instance calls itself to a peer. */
     public static function nameOfUrl(string $url): string {
         $host = parse_url($url, PHP_URL_HOST);
         return is_string($host) ? explode('.', $host)[0] : '';
     }
 
-    /** ws — the neighbour's card names a WebSocket; http otherwise (neighbours added before the card said it). */
+    /** ws — the peer's card names a WebSocket; http otherwise (peers added before the card said it). */
     public static function transport(PeerEndpoint $peer): string {
         $card = $peer->peerCard() ?? [];
         /** @var mixed $meta */
@@ -97,7 +97,7 @@ final class A2aClient {
         return is_array($meta) && ($meta['transport'] ?? null) === 'ws' && is_string($meta['ws'] ?? null) ? 'ws' : 'http';
     }
 
-    /** The WebSocket address the neighbour's card names; '' — none. */
+    /** The WebSocket address the peer's card names; '' — none. */
     public static function socketUrl(PeerEndpoint $peer): string {
         $card = $peer->peerCard() ?? [];
         /** @var mixed $meta */
@@ -107,13 +107,13 @@ final class A2aClient {
         return is_string($url) ? $url : '';
     }
 
-    /** Opens a connection to the neighbour now, or finds a live one. */
+    /** Opens a connection to the peer now, or finds a live one. */
     public function connect(PeerEndpoint $peer, #[SensitiveParameter] string $token): A2aSocket {
         return $this->socket($peer, $token);
     }
 
     /**
-     * A request over a live connection with an agent that is not a neighbour of this agent but connected here.
+     * A request over a live connection with an agent that is not a peer of this agent but connected here.
      *
      * @param array<string, mixed> $params
      * @return array<array-key, mixed>
@@ -122,7 +122,7 @@ final class A2aClient {
         return $socket->request($method, $params, $cancellation);
     }
 
-    /** The key this agent presents to the neighbour. */
+    /** The key this agent presents to the peer. */
     public function identityFor(PeerEndpoint $peer): AgentIdentity {
         return $this->keys?->get($peer->peerIdentity()) ?? $this->identity;
     }
@@ -136,7 +136,7 @@ final class A2aClient {
      * The card of the agent at this address, with proof that it holds the key of the card: it signs a random number
      * of ours together with its address. A card copied from another agent, or fetched from it on our behalf, fails.
      *
-     * spec: brief/network.md#подпись-адреса-доказательство-ключа-и-маскирование — a neighbour is added only when its card proves the key
+     * spec: brief/network.md#подпись-адреса-доказательство-ключа-и-маскирование — a peer is added only when its card proves the key
      * @return array<array-key, mixed>
      * @throws RuntimeException the card does not prove its key
      */
@@ -171,7 +171,7 @@ final class A2aClient {
     }
 
     /**
-     * Asks the neighbour to stop a task it was given.
+     * Asks the peer to stop a task it was given.
      *
      * @return array<array-key, mixed> the task
      */
@@ -179,14 +179,14 @@ final class A2aClient {
         return $this->call($peer, $token, 'CancelTask', ['id' => $taskId], $cancellation);
     }
 
-    /** @param array<array-key, mixed> $task the context of a task at the neighbour; '' when it says none */
+    /** @param array<array-key, mixed> $task the context of a task at the peer; '' when it says none */
     public static function contextOf(array $task): string {
         $context = isset($task['contextId']) && is_string($task['contextId']) ? $task['contextId'] : null;
         return is_string($context) && preg_match('~^[\w.:-]{1,100}$~D', $context) === 1 ? $context : '';
     }
 
     /**
-     * Sends files to the neighbour ahead of a message; returns references to them.
+     * Sends files to the peer ahead of a message; returns references to them.
      *
      * @param list<array{name: string, bytes: string}> $files
      * @return list<array{id: string, filename: string, mediaType: string}>
@@ -213,7 +213,7 @@ final class A2aClient {
     }
 
     /**
-     * A file of an answer: GET /a2a/files/<number>, the answer signed by the neighbour's key.
+     * A file of an answer: GET /a2a/files/<number>, the answer signed by the peer's key.
      *
      * @return array{name: string, bytes: string}
      */
@@ -265,7 +265,7 @@ final class A2aClient {
     }
 
     /**
-     * A request signed by the key chosen for the neighbour: the entrance token, the key, a time and a one-time number.
+     * A request signed by the key chosen for the peer: the entrance token, the key, a time and a one-time number.
      *
      * @param non-empty-string $method
      * @return array{Request, string} the request and its number
@@ -309,14 +309,14 @@ final class A2aClient {
      * @param list<array{name: string, bytes: string}> $files bytes in the message (WebSocket)
      * @param list<array{id: string, filename: string, mediaType: string}> $refs files sent ahead
      * @param array{tokens?: int, leaderRun?: int, parentTask?: string} $lead the token cap of the task, the leader's run
-     *        and the task its run works on: the neighbour takes the smaller budget and keeps the rest for its trace
+     *        and the task its run works on: the peer takes the smaller budget and keeps the rest for its trace
      * @return array<string, mixed>
      */
     public static function message(string $messageId, string $text, int $depth, array $path, array $files = [], array $refs = [], ?string $contextId = null, array $lead = []): array {
         $parts = [...($text === '' ? [] : [['text' => $text, 'mediaType' => 'text/plain']]), ...self::fileParts($files, $refs)];
         $message = ['role' => 'ROLE_USER', 'messageId' => $messageId, 'parts' => $parts];
         if ($contextId !== null && $contextId !== '') {
-            // spec: brief/network.md#вызов-и-раздача-соседям — an answer to a question of the neighbour goes into the same context
+            // spec: brief/network.md#вызов-и-раздача-соседям — an answer to a question of the peer goes into the same context
             $message['contextId'] = $contextId;
         }
         return [
@@ -352,19 +352,19 @@ final class A2aClient {
     }
 
     /**
-     * The directory of the network of a neighbour: the agents it knows, how to reach them, and how many there are and
-     * how many of them it shows. The neighbour answers only when the role it gave this agent has the permission peers.
+     * The directory of the network of a peer: the agents it knows, how to reach them, and how many there are and
+     * how many of them it shows. The peer answers only when the role it gave this agent has the permission peers.
      *
      * spec: brief/network.md#справочник-сети
      *
-     * @return array<array-key, mixed> self, neighbours, connected, counts {total, visible}
+     * @return array<array-key, mixed> self, peers, connected, counts {total, visible}
      */
     public function peers(PeerEndpoint $peer, #[SensitiveParameter] string $token, ?Cancellation $cancellation = null): array {
         return $this->call($peer, $token, 'ListPeers', [], $cancellation);
     }
 
     /**
-     * The chats and topics of the neighbour this agent may write and ask in.
+     * The chats and topics of the peer this agent may write and ask in.
      *
      * spec: brief/network.md#сообщения-агента-в-места
      *
@@ -384,7 +384,7 @@ final class A2aClient {
     }
 
     /**
-     * Writes into a place of the neighbour, or into all places of one of its projects: people there read it under the
+     * Writes into a place of the peer, or into all places of one of its projects: people there read it under the
      * name of this agent, nobody answers.
      *
      * spec: brief/network.md#сообщения-агента-в-места
@@ -397,7 +397,7 @@ final class A2aClient {
     }
 
     /**
-     * Asks in a place of the neighbour: the agent there answers in the place, and the question is a task whose result
+     * Asks in a place of the peer: the agent there answers in the place, and the question is a task whose result
      * is that answer.
      *
      * spec: brief/network.md#сообщения-агента-в-места
@@ -450,8 +450,8 @@ final class A2aClient {
     }
 
     /**
-     * The number a neighbour gave its task, when it is a plain number of letters, digits and - _ . : (up to 100), not a
-     * path; null otherwise. The number is the neighbour's word: it is only shown and asked back, never made a path.
+     * The number a peer gave its task, when it is a plain number of letters, digits and - _ . : (up to 100), not a
+     * path; null otherwise. The number is the peer's word: it is only shown and asked back, never made a path.
      *
      * spec: brief/network.md#подпись-адреса-доказательство-ключа-и-маскирование — files of an answer stay in the inbox of their task
      * @param array<array-key, mixed> $task
@@ -476,18 +476,18 @@ final class A2aClient {
     }
 
     /**
-     * The models the neighbour gives this agent and the limit it set.
+     * The models the peer gives this agent and the limit it set.
      *
      * spec: brief/network.md#методы-моделей-в-протоколе
-     * @param PeerEndpoint|A2aSocket $to a neighbour, or a live connection with an agent that connected here itself
+     * @param PeerEndpoint|A2aSocket $to a peer, or a live connection with an agent that connected here itself
      */
     public function models(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token = '', ?Cancellation $cancellation = null): PeerModelList {
         return PeerModelList::parse($this->modelRequest($to, $token, A2a::LIST_MODELS, [], $cancellation));
     }
 
     /**
-     * Calls a model of the neighbour. The path is the fingerprints of the main keys the call went through; this agent
-     * adds its own, so a neighbour that finds itself in it refuses the loop.
+     * Calls a model of the peer. The path is the fingerprints of the main keys the call went through; this agent
+     * adds its own, so a peer that finds itself in it refuses the loop.
      *
      * spec: brief/network.md#запрос-к-текстовой-модели
      * @param array<string, mixed> $request
@@ -525,7 +525,7 @@ final class A2aClient {
     }
 
     /**
-     * What this agent spent at the neighbour in a period: tokens and money by model, and what is left of its limit.
+     * What this agent spent at the peer in a period: tokens and money by model, and what is left of its limit.
      *
      * spec: brief/network.md#расход-и-стоимость-моделей-соседа
      * @return array<array-key, mixed>
@@ -535,11 +535,11 @@ final class A2aClient {
     }
 
     /**
-     * Sends a file of a call to the neighbour, read from disk as it goes: in parts over a connection, as one stream
+     * Sends a file of a call to the peer, read from disk as it goes: in parts over a connection, as one stream
      * over HTTP. A file over $max (null — no limit) is refused before the first byte.
      *
      * spec: brief/network.md#виды-моделей-и-файлы-соседа
-     * @return string the number the neighbour gave the file
+     * @return string the number the peer gave the file
      * @throws ModelCallError
      */
     public function putFile(PeerEndpoint|A2aSocket $to, #[SensitiveParameter] string $token, string $path, string $name, string $mime, ?int $max, ?Cancellation $cancellation = null): string {
@@ -581,7 +581,7 @@ final class A2aClient {
     }
 
     /**
-     * Takes a file of a call from the neighbour and writes it to $toPath as it comes. A file over $max (null — no
+     * Takes a file of a call from the peer and writes it to $toPath as it comes. A file over $max (null — no
      * limit) is cut off and deleted; so is a file whose signature does not hold.
      *
      * spec: brief/network.md#виды-моделей-и-файлы-соседа
@@ -655,7 +655,7 @@ final class A2aClient {
 
     /**
      * A call over HTTP: one signed request. With a stream the answer is text/event-stream — `delta` events, comments as
-     * signs of life, then `result` and its `signature` by the neighbour's key; without — the whole result, up to
+     * signs of life, then `result` and its `signature` by the peer's key; without — the whole result, up to
      * A2a::MODEL_BODY_MAX.
      *
      * spec: brief/network.md#запрос-к-текстовой-модели
@@ -846,7 +846,7 @@ final class A2aClient {
     }
 
     /**
-     * A JSON-RPC request to POST /a2a, signed by the key chosen for the neighbour.
+     * A JSON-RPC request to POST /a2a, signed by the key chosen for the peer.
      *
      * @param array<string, mixed> $params
      * @return array{Request, string, int} the request, its one-time number and the size of its body
@@ -859,11 +859,11 @@ final class A2aClient {
         return [$request, $nonce, strlen($body)];
     }
 
-    /** The open connection to the neighbour under the key chosen for it; a new one when the old one closed. */
+    /** The open connection to the peer under the key chosen for it; a new one when the old one closed. */
     private function socket(PeerEndpoint $peer, #[SensitiveParameter] string $token): A2aSocket {
         $identity = $this->identityFor($peer);
         $peerFingerprint = AgentIdentity::fingerprintOf($peer->peerPublicKey()) ?? '';
-        // spec: brief/network.md#подключения-агентов — any live connection with the neighbour serves,
+        // spec: brief/network.md#подключения-агентов — any live connection with the peer serves,
         // whichever side opened it
         $live = $this->links?->to($peerFingerprint);
         if ($live !== null) {
@@ -885,7 +885,7 @@ final class A2aClient {
         try {
             $socket = A2aSocket::open($transport, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
         } catch (A2aAlreadyLinked $e) {
-            // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the neighbour's own connection came first: use it
+            // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the peer's own connection came first: use it
             for ($i = 0; $i < 20; $i++) {
                 $live = $this->links?->to($peerFingerprint);
                 if ($live !== null) {
@@ -917,7 +917,7 @@ final class A2aClient {
     }
 
     /**
-     * An answer of the neighbour, read whole: signed by its key, a JSON object.
+     * An answer of the peer, read whole: signed by its key, a JSON object.
      *
      * @return array<array-key, mixed>
      */
