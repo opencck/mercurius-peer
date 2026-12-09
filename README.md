@@ -10,7 +10,7 @@ sends files ahead of a message.
 Part of [Mercurius](https://github.com/opencck/mercurius) — an autonomous personal agent. The package does not depend on the Mercurius application and can be used on its own.
 
 **Status:** used by Mercurius between its instances. The server side (who may come in, the runs that answer a
-peer, the store of files) lives in the application: it depends on its participants, policies and agent loop.
+peer, the store of files) lives in the application: it depends on its members, policies and agent loop.
 
 **Stack:** PHP 8.2+, AMPHP v3, `amphp/http-client` v5, OpenSSL.
 
