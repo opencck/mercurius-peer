@@ -27,6 +27,8 @@ final class ControlTools {
     private const WRITE = 'write';
     private const DESTRUCTIVE = 'destructive';
     private const SHOWN_MAX = 100_000;
+    /** how many times more a tab without a picture yet is asked */
+    private const LOOKS = 3;
 
     /** @var array<string, array{group: string, hint: string, about: string, actions: array<string, array{0: string, 1?: array<string, mixed>}>, takes: list<string>}> */
     private const TOOLS = [
@@ -56,10 +58,10 @@ final class ControlTools {
             'actions' => ['chats' => ['chats.list'], 'history' => ['chat.history'], 'steps' => ['run.steps'], 'step' => ['run.step', ['full' => true]], 'info' => ['chat.info']], 'takes' => ['chat', 'before', 'limit', 'run', 'step']],
         'run_act' => ['group' => 'chats', 'hint' => self::DESTRUCTIVE, 'about' => 'stop — stops the running turn of a chat; rename (title), archive (on); model (model, category) and effort (effort) of a chat.',
             'actions' => ['stop' => ['chat.stop'], 'rename' => ['chats.rename'], 'archive' => ['chats.archive'], 'model' => ['chat.model'], 'effort' => ['chat.effort']], 'takes' => ['chat', 'title', 'archived', 'model', 'category', 'effort']],
-        'files' => ['group' => 'files', 'hint' => self::READ, 'about' => 'Files and git of a context. sources — the places with files (source names one); list (paths), read (path), find (query). Git: repos; then with repo — status: what is changed, diff (path, base) — how, log (query, path), commit (revision), branches, compare (from, to), blame (path, revision), file (path, revision).',
+        'files' => ['group' => 'files', 'hint' => self::READ, 'about' => 'Files and git of a context. sources — the places with files (source names one); list (paths; without them — the top), read (path), find (query). Git: repos; then with repo — status: what is changed, diff (path; base — head, the default, index or staged) — how, log (query, path), commit (revision), branches, compare (from, to), blame (path, revision), file (path, revision).',
             'actions' => ['sources' => ['explorer.sources'], 'list' => ['explorer.list'], 'read' => ['explorer.read'], 'find' => ['explorer.find'], 'repos' => ['git.repos'], 'status' => ['git.status'], 'diff' => ['git.diff'], 'log' => ['git.log'], 'commit' => ['git.commit'], 'branches' => ['git.branches'], 'compare' => ['git.compare'], 'blame' => ['git.blame'], 'file' => ['git.file']],
             'takes' => ['context', 'source', 'path', 'paths', 'query', 'repo', 'revision', 'base', 'from', 'to', 'skip', 'by', 'consent']],
-        'file_act' => ['group' => 'files', 'hint' => self::DESTRUCTIVE, 'about' => 'Changes files: write (path, text, sha256 of what was read), make (path, kind file or folder), move (path, to), drop (path; agreed). Git by op with git: stage, unstage, restore (paths), commit (message, head, branch, staged — as status gave them), remotes, fetch, pull, push (name, url, branch, head). What cannot be undone is done only with agreed: true — say it when the user agreed.',
+        'file_act' => ['group' => 'files', 'hint' => self::DESTRUCTIVE, 'about' => 'Changes files: write (path, text, sha256 of what was read; without it — a new file), make (path, kind file or folder), move (path, to), drop (path; agreed). Git by op with git: stage, unstage, restore (paths), commit (message, head, branch, staged — as status gave them), remotes, fetch, pull, push (name, url, branch, head). What cannot be undone is done only with agreed: true — say it when the user agreed.',
             'actions' => ['write' => ['explorer.write'], 'make' => ['explorer.make'], 'move' => ['explorer.move'], 'drop' => ['explorer.drop'], 'git' => ['git.act']],
             'takes' => ['source', 'path', 'paths', 'text', 'sha256', 'kind', 'to', 'consent', 'agreed', 'forever', 'op', 'repo', 'message', 'head', 'branch', 'staged', 'name', 'url']],
         'skills' => ['group' => 'skills', 'hint' => self::READ, 'about' => 'Skills and MCP of a project (project; without it — the common ones): list — the skills, read — one by its name (file — another file of it), mcp — the MCP connections.',
@@ -72,7 +74,7 @@ final class ControlTools {
             'actions' => ['watch' => ['machine.watch.open', ['kind' => 'screen']], 'frame' => ['machine.watch.next'], 'unwatch' => ['machine.watch.close']], 'takes' => ['context', 'id', 'target', 'watch', 'after']],
         'cards' => ['group' => '', 'hint' => self::READ, 'about' => 'The confirmation cards addressed to you and other words of the agent to you in its app; each button has data for cards_act.',
             'actions' => ['list' => ['chat.history', ['chat' => 'mine']]], 'takes' => ['before', 'limit']],
-        'cards_act' => ['group' => '', 'hint' => self::DESTRUCTIVE, 'about' => 'press — a button of your card (message — its id, data — of the button): decides it; subscribe — hear what changes in contexts (list; an empty one ends it), read with events.',
+        'cards_act' => ['group' => '', 'hint' => self::DESTRUCTIVE, 'about' => 'press — a button of your card (message — its id, data — of the button): decides it; subscribe — hear what changes in contexts (list, like ["mine", "project:1"]; an empty one ends it), read with events.',
             'actions' => ['press' => ['chat.press', ['chat' => 'mine']], 'subscribe' => ['events.subscribe']], 'takes' => ['message', 'data', 'contexts']],
     ];
 
@@ -164,7 +166,24 @@ final class ControlTools {
             $context = self::string($args, 'context', 'mine');
             $params['context'] = $context === 'mine' ? 'member:' . $this->about()['member'] : $context;
         }
-        $params = ($deed[1] ?? []) + $params;
+        $id = self::string($params, 'id');
+        if ($tool['group'] !== 'browser' && preg_match('/^\d{1,15}$/D', $id) === 1) {
+            $params['id'] = (int) $id;
+        }
+        if ($deed[0] === 'explorer.drop' && ($params['agreed'] ?? false) !== true) {
+            throw new RuntimeException('drop cannot be undone: ask your user and pass agreed: true');
+        }
+        /** @var mixed $contexts */
+        $contexts = $params['contexts'] ?? null;
+        if (is_array($contexts)) {
+            $params['contexts'] = array_map(fn(mixed $c): mixed => $c === 'mine' ? 'member:' . $this->about()['member'] : $c, $contexts);
+        }
+        $params = ($deed[1] ?? []) + $params + match ($deed[0]) {
+            'explorer.list' => ['paths' => [self::string($params, 'path')]],
+            'explorer.write' => ['sha256' => ''],
+            'git.diff' => ['base' => 'head'],
+            default => [],
+        };
         if (($params['chat'] ?? null) === 'mine') {
             $params['chat'] = $this->about()['chat'];
         }
@@ -175,6 +194,10 @@ final class ControlTools {
             return $this->upload($params);
         }
         $answer = $this->control($deed[0], $params);
+        for ($i = 0; $deed[0] === 'browser.frame' && $i < self::LOOKS && is_array($answer['state'] ?? null) && self::string($answer, 'jpeg') === ''; $i++) {
+            // nobody watched the tab: its first picture is on the way
+            $answer = $this->control($deed[0], ['hash' => self::string($answer, 'hash'), 'wait' => 3] + $params);
+        }
         /** @var mixed $url */
         $url = $answer['url'] ?? null;
         return is_string($url) && str_starts_with($url, '/api/app/files/') ? $this->file($deed[0], $params, $answer, $url) : self::shown($answer);

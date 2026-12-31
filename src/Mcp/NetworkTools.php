@@ -299,6 +299,14 @@ final class NetworkTools {
             $answer = mb_substr($answer, 0, self::ANSWER_MAX) . "\n[cut: the answer is longer than " . self::ANSWER_MAX . ' characters]';
         }
         $view = ['id' => A2aClient::taskId($task) ?? '', 'context' => A2aClient::contextOf($task), 'state' => A2aClient::state($task), 'answer' => $answer, 'files' => $files];
+        /** @var mixed $about */
+        $about = is_array($task['metadata'] ?? null) ? $task['metadata']['mercurius'] ?? null : null;
+        /** @var mixed $run */
+        $run = is_array($about) ? $about['run'] ?? null : null;
+        if (is_int($run)) {
+            // the steps of the turn are read by it: runs, steps
+            $view['run'] = $run;
+        }
         if (!in_array($view['state'], self::ENDED, true)) {
             $view['next'] = 'The agent is still working: read the answer later with task_get';
         }

@@ -71,6 +71,41 @@ final class ControlToolsTest extends TestCase {
         self::assertTrue($tools->call('job_act', ['action' => 'launch'])['isError']);
     }
 
+    public function testWhatIsLeftOutHasASense(): void {
+        $tools = $this->tools();
+        $tools->call('cards_act', ['action' => 'subscribe', 'contexts' => ['mine', 'project:1']]);
+        $tools->call('files', ['action' => 'list', 'source' => 's']);
+        $tools->call('files', ['action' => 'list', 'source' => 's', 'path' => 'src']);
+        $tools->call('file_act', ['action' => 'write', 'source' => 's', 'path' => 'a', 'text' => 'b']);
+        $tools->call('file_act', ['action' => 'write', 'source' => 's', 'path' => 'a', 'text' => 'b', 'sha256' => 'c0']);
+
+        self::assertSame(['member:5', 'project:1'], $this->asked[0][1]['contexts'] ?? null);
+        self::assertSame([''], $this->asked[1][1]['paths'] ?? null, 'the top');
+        self::assertSame(['src'], $this->asked[2][1]['paths'] ?? null);
+        self::assertSame('', $this->asked[3][1]['sha256'] ?? null, 'a new file');
+        self::assertSame('c0', $this->asked[4][1]['sha256'] ?? null);
+        $tools->call('files', ['action' => 'diff', 'source' => 's', 'repo' => 'r', 'path' => 'a']);
+        self::assertSame('head', $this->asked[5][1]['base'] ?? null, 'all that is not committed');
+        $tools->call('job_act', ['action' => 'pause', 'id' => '7']);
+        $tools->call('tab_act', ['action' => 'close', 'profile' => 'web', 'id' => '535123']);
+        self::assertSame([7, '535123'], [$this->asked[6][1]['id'] ?? null, $this->asked[7][1]['id'] ?? null], 'a number in quotes; a tab has a name');
+        $asked = $tools->call('file_act', ['action' => 'drop', 'source' => 's', 'path' => 'a']);
+        self::assertTrue($asked['isError']);
+        self::assertStringContainsString('agreed', json_encode($asked, JSON_THROW_ON_ERROR));
+        self::assertCount(8, $this->asked, 'nothing is asked of the agent before the word of the user');
+    }
+
+    public function testATabNobodyWatchedIsAskedAgainForItsFirstPicture(): void {
+        $this->answers = ['browser.frame' => ['n' => 0, 'jpeg' => null, 'hash' => 'h1', 'state' => ['url' => 'https://example.com']]];
+        $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
+        self::assertCount(4, $this->asked, 'a few times, not for ever');
+        self::assertSame(['h1', 3], [$this->asked[1][1]['hash'] ?? null, $this->asked[1][1]['wait'] ?? null]);
+        $this->asked = [];
+        $this->answers = ['browser.frame' => ['jpeg' => null, 'hash' => '', 'state' => null, 'text' => 'No tab']];
+        $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
+        self::assertCount(1, $this->asked, 'a tab that is gone');
+    }
+
     public function testAPictureIsABlockAndAFileIsReadInOneCall(): void {
         $this->answers = [
             'browser.frame' => ['jpeg' => 'SlBH', 'state' => ['url' => 'https://example.com']],
