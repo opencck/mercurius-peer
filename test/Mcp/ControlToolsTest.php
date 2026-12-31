@@ -108,6 +108,10 @@ final class ControlToolsTest extends TestCase {
         $this->answers = ['browser.frame' => ['jpeg' => null, 'hash' => '', 'state' => null, 'text' => 'No tab']];
         $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
         self::assertCount(1, $this->asked, 'a tab that is gone');
+        $this->asked = [];
+        $this->answers = ['browser.frame' => ['jpeg' => null, 'hash' => 'h1', 'state' => ['ask' => ['id' => 'a1', 'kind' => 'dialog']]]];
+        $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
+        self::assertCount(1, $this->asked, 'a page that waits for an answer draws nothing');
         $asked = 0;
         $this->frames = static function () use (&$asked): array {
             return ++$asked < 3 ? ['jpeg' => null, 'hash' => 'h1', 'state' => $asked === 1 ? ['url' => 'https://example.com'] : null, 'text' => ''] : ['jpeg' => 'SlBH', 'hash' => 'h1', 'state' => null, 'text' => ''];

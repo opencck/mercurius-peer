@@ -197,7 +197,7 @@ final class ControlTools {
             return $this->upload($params);
         }
         $answer = $this->control($deed[0], $params);
-        for ($i = 0; $deed[0] === 'browser.frame' && $i < self::LOOKS && is_array($answer['state'] ?? null) && self::string($answer, 'jpeg') === ''; $i++) {
+        for ($i = 0; $deed[0] === 'browser.frame' && $i < self::LOOKS && is_array($answer['state'] ?? null) && !isset($answer['state']['ask']) && self::string($answer, 'jpeg') === ''; $i++) {
             // nobody watched the tab: its first picture is on the way
             $next = $this->control($deed[0], ['hash' => self::string($answer, 'hash'), 'wait' => 3] + $params);
             // the state is told only when it changed
