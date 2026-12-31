@@ -9,6 +9,9 @@ namespace Mercurius\Peer;
  * sent ahead of a message, the text of a message and the form of an upload.
  */
 final class A2a {
+    /** a method of the client app of a peer, called with the rights this agent has there, and what changes there */
+    public const CONTROL = 'Control';
+    public const CONTROL_EVENT = 'ControlEvent';
     public const ERR_UNAUTHORIZED = -32050;
     public const ERR_RATE_LIMITED = -32051;
 

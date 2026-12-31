@@ -31,7 +31,8 @@ final class NetworkTools {
         . 'message_send — your private conversation with the agent: only you see it and its answer. Pick it for a task whose result is for you, or to have the agent pass something on to its owner or a person ("tell the owner: ..."). '
         . 'post — a message into a place (a group, a topic, a channel, the chat of a project — see places; project instead of place writes to the places of that project): its people read it, nobody answers, the agent there does not start. Pick it to tell people something: news, a result, a note. '
         . 'ask — a question into a place: its people see it, the agent there starts and answers in the same place, and the answer comes back to you (task_get). Pick it when the agent should answer or do the work in front of the people of that place or project. '
-        . 'So: answer only for you — message_send; tell people, no answer — post; an answer people see — ask.';
+        . 'So: answer only for you — message_send; tell people, no answer — post; an answer people see — ask.'
+        . ControlTools::GUIDE;
     private const POLL = 2.0;
     private const TEXT_MAX = 4000;
     /** the answer of a task the client reads; a longer one is cut */
@@ -56,6 +57,25 @@ final class NetworkTools {
         private readonly bool $keepsFiles = true,
     ) {
         $this->models = new ModelTools($link, $saveFile);
+        $this->control = new ControlTools($link, $readFile, $saveFile, $keepsFiles);
+    }
+
+    private readonly ControlTools $control;
+
+    /**
+     * The tools of the network and those of the services the agent has now. An agent that does not answer or does not
+     * serve them gives the tools of the network alone.
+     *
+     * spec: brief/network.md#управление-по-a2a
+     *
+     * @return list<array{name: string, description: string, inputSchema: array<string, mixed>, annotations: array<string, bool>}>
+     */
+    public function tools(): array {
+        try {
+            return [...self::list(), ...$this->control->list()];
+        } catch (RuntimeException) {
+            return self::list();
+        }
     }
 
     /** spec: brief/network.md#модели-через-mcp — the models the agent is given, as tools of the same server */
@@ -126,6 +146,9 @@ final class NetworkTools {
             return $this->models->call($name, $args);
         }
         try {
+            if (ControlTools::has($name)) {
+                return $this->control->call($name, $args);
+            }
             return match ($name) {
                 'agent_card' => self::shown($this->link->card()),
                 'message_send' => $this->send($args),

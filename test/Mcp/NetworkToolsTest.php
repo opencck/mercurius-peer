@@ -366,6 +366,8 @@ final class FakeLink implements Link {
     /** @var array<array-key, mixed> */
     public array $sent = [];
     public string $fail = '';
+    /** @var (\Closure(string, array<array-key, mixed>): array<array-key, mixed>)|null answers instead of the results */
+    public ?\Closure $answer = null;
 
     public function card(): array {
         return ['name' => 'Mercurius', 'description' => 'agent'];
@@ -376,6 +378,9 @@ final class FakeLink implements Link {
             throw new RuntimeException($this->fail);
         }
         $this->requests[] = [$method, $params];
+        if ($this->answer !== null) {
+            return ($this->answer)($method, $params);
+        }
         $this->queue[$method] ??= [];
         $next = array_shift($this->queue[$method]);
         if ($next !== null) {
