@@ -14,6 +14,8 @@ final class ControlToolsTest extends TestCase {
     private array $asked = [];
     /** @var array<string, array<array-key, mixed>> */
     private array $answers = [];
+    /** @var (\Closure(): array<array-key, mixed>)|null the frames of a tab, one after another */
+    private ?\Closure $frames = null;
     /** @var array<string, string> */
     private array $saved = [];
 
@@ -33,7 +35,7 @@ final class ControlToolsTest extends TestCase {
             /** @var array<array-key, mixed> $given */
             $given = json_decode(json_encode($params['params'] ?? [], JSON_THROW_ON_ERROR), true, 32, JSON_THROW_ON_ERROR);
             $this->asked[] = [$name, $given];
-            return ['answer' => $this->answers[$name] ?? ['ok' => true]];
+            return ['answer' => $name === 'browser.frame' && $this->frames !== null ? ($this->frames)() : $this->answers[$name] ?? ['ok' => true]];
         };
         return new NetworkTools($link, new EventBuffer(), static fn(string $p): array => ['name' => basename($p), 'bytes' => 'abc'], function (string $name, string $bytes): string {
             $this->saved[$name] = $bytes;
@@ -93,6 +95,8 @@ final class ControlToolsTest extends TestCase {
         self::assertTrue($asked['isError']);
         self::assertStringContainsString('agreed', json_encode($asked, JSON_THROW_ON_ERROR));
         self::assertCount(8, $this->asked, 'nothing is asked of the agent before the word of the user');
+        $tools->call('runs', ['action' => 'step', 'run' => '19', 'step' => '3']);
+        self::assertSame([19, 3], [$this->asked[8][1]['run'] ?? null, $this->asked[8][1]['step'] ?? null]);
     }
 
     public function testATabNobodyWatchedIsAskedAgainForItsFirstPicture(): void {
@@ -104,6 +108,13 @@ final class ControlToolsTest extends TestCase {
         $this->answers = ['browser.frame' => ['jpeg' => null, 'hash' => '', 'state' => null, 'text' => 'No tab']];
         $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
         self::assertCount(1, $this->asked, 'a tab that is gone');
+        $asked = 0;
+        $this->frames = static function () use (&$asked): array {
+            return ++$asked < 3 ? ['jpeg' => null, 'hash' => 'h1', 'state' => $asked === 1 ? ['url' => 'https://example.com'] : null, 'text' => ''] : ['jpeg' => 'SlBH', 'hash' => 'h1', 'state' => null, 'text' => ''];
+        };
+        $look = $this->tools()->call('tabs', ['action' => 'look', 'profile' => 'web', 'id' => 't1']);
+        self::assertSame(3, $asked);
+        self::assertStringContainsString('example.com', json_encode($look, JSON_THROW_ON_ERROR), 'the state told once stays');
     }
 
     public function testAPictureIsABlockAndAFileIsReadInOneCall(): void {

@@ -166,9 +166,12 @@ final class ControlTools {
             $context = self::string($args, 'context', 'mine');
             $params['context'] = $context === 'mine' ? 'member:' . $this->about()['member'] : $context;
         }
-        $id = self::string($params, 'id');
-        if ($tool['group'] !== 'browser' && preg_match('/^\d{1,15}$/D', $id) === 1) {
-            $params['id'] = (int) $id;
+        foreach (array_keys($params) as $key) {
+            $number = self::string($params, $key);
+            // a number in quotes; the tab of a browser is named, even when its name is of digits alone
+            if (preg_match('/^\d{1,15}$/D', $number) === 1 && ($key === 'id' ? $tool['group'] !== 'browser' : (self::TAKES[$key]['type'] ?? '') === 'integer')) {
+                $params[$key] = (int) $number;
+            }
         }
         if ($deed[0] === 'explorer.drop' && ($params['agreed'] ?? false) !== true) {
             throw new RuntimeException('drop cannot be undone: ask your user and pass agreed: true');
@@ -188,7 +191,7 @@ final class ControlTools {
             $params['chat'] = $this->about()['chat'];
         }
         if ($deed[0] === 'browser.input') {
-            $params = array_intersect_key($params, ['context' => 1, 'profile' => 1, 'id' => 1]) + ['events' => self::input($action, $args)];
+            $params = array_intersect_key($params, ['context' => 1, 'profile' => 1, 'id' => 1]) + ['events' => self::input($action, $params)];
         }
         if ($deed[0] === 'browser.upload') {
             return $this->upload($params);
@@ -196,7 +199,9 @@ final class ControlTools {
         $answer = $this->control($deed[0], $params);
         for ($i = 0; $deed[0] === 'browser.frame' && $i < self::LOOKS && is_array($answer['state'] ?? null) && self::string($answer, 'jpeg') === ''; $i++) {
             // nobody watched the tab: its first picture is on the way
-            $answer = $this->control($deed[0], ['hash' => self::string($answer, 'hash'), 'wait' => 3] + $params);
+            $next = $this->control($deed[0], ['hash' => self::string($answer, 'hash'), 'wait' => 3] + $params);
+            // the state is told only when it changed
+            $answer = is_array($next['state'] ?? null) || self::string($next, 'text') !== '' ? $next : ['state' => $answer['state']] + $next;
         }
         /** @var mixed $url */
         $url = $answer['url'] ?? null;
