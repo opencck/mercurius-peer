@@ -100,7 +100,8 @@ final class A2aSocket {
             $peerFingerprint = AgentIdentity::fingerprintOf($peerKey) ?? '';
             if (($challenge['type'] ?? null) !== 'challenge' || $serverNonce === ''
                 || !AgentIdentity::verify($peerKey, AgentIdentity::wsServerData($nonce, $serverNonce, $me->fingerprint(), $audience), $signature)) {
-                throw new RuntimeException(t('peer.a2a_client.otvet_podpisan_ne_klyuchom_etogo'));
+                $why = t('peer.a2a_client.otvet_podpisan_ne_klyuchom_etogo');
+                throw ($challenge['type'] ?? null) === 'challenge' && $serverNonce !== '' && $signature !== '' ? new A2aKeyMismatch($why) : new RuntimeException($why);
             }
             $transport->send(json_encode(['type' => 'auth', 'signature' => $me->sign(AgentIdentity::wsClientData($serverNonce, $nonce, $peerFingerprint, $audience))], JSON_THROW_ON_ERROR));
             $ready = self::frame($transport->receive($deadline));

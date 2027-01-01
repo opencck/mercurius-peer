@@ -40,6 +40,8 @@ use function Mercurius\Peer\t;
 final class A2aClient {
     /** @var array<string, A2aSocket> open connections by peer and key */
     private array $sockets = [];
+    /** @var (\Closure(PeerEndpoint): void)|null */
+    private ?\Closure $keyMismatch = null;
 
     /** @param (\Closure(string, string): A2aTransport)|null $connect opens a WebSocket by its url with the entrance token */
     public function __construct(
@@ -58,6 +60,32 @@ final class A2aClient {
         /** the name to introduce itself with, when it is not the first label of $self (a client of MCP has no address) */
         private readonly string $name = '',
     ) {}
+
+    /**
+     * Who hears that an answer at the address of a peer was signed with another key than the pinned one: whatever the call
+     * was, and before its own error reaches the caller.
+     *
+     * spec: brief/network.md#подпись-адреса-доказательство-ключа-и-маскирование
+     *
+     * @param \Closure(PeerEndpoint): void $heard
+     */
+    public function onKeyMismatch(\Closure $heard): void {
+        $this->keyMismatch = $heard;
+    }
+
+    /** Whether the peer signed it; a signature of another key is told, no signature is only a no. */
+    private function signedBy(PeerEndpoint $peer, string $data, ?string $signature): bool {
+        if ($signature === null || $signature === '') {
+            return false;
+        }
+        if (AgentIdentity::verify($peer->peerPublicKey(), $data, $signature)) {
+            return true;
+        }
+        if ($this->keyMismatch !== null) {
+            ($this->keyMismatch)($peer);
+        }
+        return false;
+    }
 
     /**
      * What this agent tells of itself on the way in: a name (the first label of its host) and its address.
@@ -197,7 +225,7 @@ final class A2aClient {
         [$request, $nonce] = $this->signed($peer, $token, 'POST', $url, $body);
         $request->setHeader('content-type', $type);
         $request->setTransferTimeout(120);
-        $data = $this->request($request, $cancellation, $peer->peerPublicKey(), $nonce);
+        $data = $this->request($request, $cancellation, $peer, $nonce);
         $refs = [];
         /** @var mixed $file */
         foreach (isset($data['files']) && is_array($data['files']) ? $data['files'] : [] as $file) {
@@ -228,7 +256,7 @@ final class A2aClient {
         } catch (Throwable $e) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').');
         }
-        if ($response->getStatus() !== 200 || !AgentIdentity::verify($peer->peerPublicKey(), AgentIdentity::responseData($nonce, $bytes), $response->getHeader('x-a2a-signature') ?? '')) {
+        if ($response->getStatus() !== 200 || !$this->signedBy($peer, AgentIdentity::responseData($nonce, $bytes), $response->getHeader('x-a2a-signature'))) {
             throw new RuntimeException(t('peer.a2a_client.file_not_given'));
         }
         return ['name' => $name, 'bytes' => $bytes];
@@ -678,11 +706,11 @@ final class A2aClient {
             try {
                 $response = $this->http->request($request, $cancellation ?? new NullCancellation());
                 if (str_starts_with(strtolower($response->getHeader('content-type') ?? ''), 'text/event-stream')) {
-                    $this->readEvents($response, $peer->peerPublicKey(), $nonce, $calls, $cancellation);
+                    $this->readEvents($response, $peer, $nonce, $calls, $cancellation);
                     return;
                 }
                 $body = $response->getBody()->buffer($cancellation, A2a::MODEL_BODY_MAX);
-                self::finish($calls, $this->signedAnswer($response, $body, $peer->peerPublicKey(), $nonce));
+                self::finish($calls, $this->signedAnswer($response, $body, $peer, $nonce));
             } catch (CancelledException $e) {
                 $calls->fail($e);
             } catch (ModelCallError $e) {
@@ -694,7 +722,7 @@ final class A2aClient {
         return $calls;
     }
 
-    private function readEvents(Response $response, string $peerKey, string $nonce, ModelCallStream $calls, ?Cancellation $cancellation): void {
+    private function readEvents(Response $response, PeerEndpoint $peer, string $nonce, ModelCallStream $calls, ?Cancellation $cancellation): void {
         $buffer = '';
         $result = null;
         $body = $response->getBody();
@@ -723,7 +751,7 @@ final class A2aClient {
                 } elseif ($event === 'result') {
                     $result = $text;
                 } elseif ($event === 'signature' && $result !== null) {
-                    if (!AgentIdentity::verify($peerKey, AgentIdentity::responseData($nonce, $result), $text)) {
+                    if (!$this->signedBy($peer, AgentIdentity::responseData($nonce, $result), $text)) {
                         throw new ModelCallError('server', null, null, null, t('peer.models.unsigned'));
                     }
                     self::finish($calls, self::json($result));
@@ -792,7 +820,7 @@ final class A2aClient {
         $request->setHeader('x-a2a-file-size', (string) $size);
         $request->setTransferTimeout(0);
         try {
-            return self::fileId($this->request($request, $cancellation, $peer->peerPublicKey(), $nonce, 120.0));
+            return self::fileId($this->request($request, $cancellation, $peer, $nonce, 120.0));
         } catch (ModelCallError | CancelledException $e) {
             throw $e;
         } catch (RuntimeException $e) {
@@ -820,7 +848,7 @@ final class A2aClient {
             hash_update($hash, $chunk);
             $out->write($chunk);
         }
-        if (!AgentIdentity::verify($peer->peerPublicKey(), AgentIdentity::responseDataOfHash($nonce, hash_final($hash)), $response->getHeader('x-a2a-signature') ?? '')) {
+        if (!$this->signedBy($peer, AgentIdentity::responseDataOfHash($nonce, hash_final($hash)), $response->getHeader('x-a2a-signature'))) {
             throw new ModelCallError('server', null, null, null, t('peer.models.file_not_given'));
         }
     }
@@ -834,7 +862,7 @@ final class A2aClient {
             return $this->socket($peer, $token)->request($method, $params, $cancellation, 30.0, $modelErrors);
         }
         [$request, $nonce] = $this->rpcRequest($peer, $token, $method, $params);
-        $data = $this->request($request, $cancellation, $peer->peerPublicKey(), $nonce);
+        $data = $this->request($request, $cancellation, $peer, $nonce);
         if (isset($data['error']) && is_array($data['error'])) {
             if ($modelErrors) {
                 throw ModelCallError::fromRpc($data['error']);
@@ -884,6 +912,11 @@ final class A2aClient {
         }
         try {
             $socket = A2aSocket::open($transport, $identity, $peer->peerPublicKey(), 10.0, $this->serveFor === null ? null : ($this->serveFor)($peerFingerprint, $peer->peerName(), $peer->peerUrl()), $this->about(), $url);
+        } catch (A2aKeyMismatch $e) {
+            if ($this->keyMismatch !== null) {
+                ($this->keyMismatch)($peer);
+            }
+            throw $e;
         } catch (A2aAlreadyLinked $e) {
             // spec: brief/network.md#одно-соединение-и-агент-без-адреса — the peer's own connection came first: use it
             for ($i = 0; $i < 20; $i++) {
@@ -900,7 +933,7 @@ final class A2aClient {
     }
 
     /** @return array<array-key, mixed> */
-    private function request(Request $request, ?Cancellation $cancellation, ?string $peerKey = null, string $nonce = '', ?float $inactivity = null): array {
+    private function request(Request $request, ?Cancellation $cancellation, ?PeerEndpoint $peer = null, string $nonce = '', ?float $inactivity = null): array {
         if ($inactivity === null) {
             $request->setTransferTimeout(30);
             $request->setInactivityTimeout(30);
@@ -913,7 +946,7 @@ final class A2aClient {
         } catch (Throwable $e) {
             throw new RuntimeException(t('peer.a2a_client.sosed_ne_otvetil') . (new \ReflectionClass($e))->getShortName() . ').');
         }
-        return $this->signedAnswer($response, $body, $peerKey, $nonce);
+        return $this->signedAnswer($response, $body, $peer, $nonce);
     }
 
     /**
@@ -921,13 +954,15 @@ final class A2aClient {
      *
      * @return array<array-key, mixed>
      */
-    private function signedAnswer(Response $response, string $body, ?string $peerKey, string $nonce): array {
-        if ($response->getStatus() === 404 && $peerKey !== null) {
+    private function signedAnswer(Response $response, string $body, ?PeerEndpoint $peer, string $nonce): array {
+        if ($response->getStatus() === 404 && $peer !== null) {
             throw new A2aMoved(t('peer.a2a_client.moved'));
         }
-        if ($peerKey !== null && !in_array($response->getStatus(), [401, 403], true)
-            && !AgentIdentity::verify($peerKey, AgentIdentity::responseData($nonce, $body), $response->getHeader('x-a2a-signature') ?? '')) {
-            throw new RuntimeException(t('peer.a2a_client.otvet_podpisan_ne_klyuchom_etogo'));
+        $signature = $response->getHeader('x-a2a-signature');
+        if ($peer !== null && !in_array($response->getStatus(), [401, 403], true)
+            && !$this->signedBy($peer, AgentIdentity::responseData($nonce, $body), $signature)) {
+            $why = t('peer.a2a_client.otvet_podpisan_ne_klyuchom_etogo');
+            throw $signature === null || $signature === '' ? new RuntimeException($why) : new A2aKeyMismatch($why);
         }
         try {
             /** @var mixed $data */
